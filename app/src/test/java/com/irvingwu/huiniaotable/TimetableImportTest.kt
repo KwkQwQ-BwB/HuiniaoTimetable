@@ -1,7 +1,7 @@
 package com.irvingwu.huiniaotable
 
 import com.irvingwu.huiniaotable.data.*
-import com.irvingwu.huiniaotable.ui.dayLayout
+import com.irvingwu.huiniaotable.ui.timetable.layoutDay
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -76,17 +76,26 @@ class TimetableImportTest {
         assertEquals(40503, moved[key])
         val schedule = old.byPeriod()
         assertSame(schedule, schedule.byPeriod())
-        val state = AppState(schedule = schedule, coursePlacements = moved)
-        assertEquals(listOf(3 to 4), dayLayout(state, 5, 4, schedule.slotRows).map { it.row to it.end })
-        assertEquals(emptyList<Any>(), dayLayout(state, 1, 3, schedule.slotRows))
+        val library = LibraryCodec.migrateLegacy(old.toJson().toString(), """{"$key":40501}""", null, "x")!!
+        val table = library.active!!
+        assertEquals(listOf(4 to 4), table.occurrencesInWeek(4).map { it.startSlot to it.endSlot })
+        assertEquals(5, table.occurrencesInWeek(4).single().day)
+        assertEquals(emptyList<Any>(), table.occurrencesInWeek(3))
     }
 
     @Test
     fun simultaneousClassesUseSeparateLanesButAdjacentClassesDoNot() {
-        val schedule = Schedule(courses = listOf(Course("化学", endSlot = 3), Course("实验", startSlot = 2, endSlot = 2),
-            Course("英语", startSlot = 4, endSlot = 4))).byPeriod()
-        val entries = dayLayout(AppState(schedule = schedule), 1, 1, schedule.slotRows)
-        assertEquals(listOf(0 to 3, 1 to 2, 3 to 4), entries.map { it.row to it.end })
-        assertEquals(listOf(0 to 2, 1 to 2, 0 to 1), entries.map { it.lane to it.lanes })
+        val table = timetableOf(Schedule(courses = listOf(Course("化学", endSlot = 3), Course("实验", startSlot = 2, endSlot = 2),
+            Course("英语", startSlot = 4, endSlot = 4))).byPeriod())
+        val blocks = layoutDay(table.occurrencesInWeek(1), table.periodCount)
+        assertEquals(listOf(0 to 3, 1 to 2, 3 to 4), blocks.map { it.row to it.end })
+        assertEquals(listOf(0 to 2, 1 to 2, 0 to 1), blocks.map { it.lane to it.lanes })
+    }
+
+    @Test
+    fun blocksAreClippedToVisiblePeriods() {
+        val table = timetableOf(Schedule(courses = listOf(Course("晚课", startSlot = 9, endSlot = 11), Course("夜课", startSlot = 11, endSlot = 12))).byPeriod())
+        val blocks = layoutDay(table.occurrencesInWeek(1), 10)
+        assertEquals(listOf(8 to 10), blocks.map { it.row to it.end })
     }
 }

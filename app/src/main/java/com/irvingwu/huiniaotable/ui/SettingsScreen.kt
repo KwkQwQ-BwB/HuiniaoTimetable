@@ -2,7 +2,6 @@ package com.irvingwu.huiniaotable.ui
 
 
 import com.irvingwu.huiniaotable.ui.icons.AppIcons
-import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -68,8 +67,10 @@ fun SettingsContent(
     onImport: () -> Unit,
     onSyncCalendar: () -> Unit,
     onSetTermStart: (LocalDate) -> Unit,
-    onHideEvening: (Boolean) -> Unit,
-    onDynamicColor: (Boolean) -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenTimetables: () -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onClassNotify: (Boolean) -> Unit,
     onOpenDebug: () -> Unit,
     onClearTimetable: () -> Unit,
@@ -101,8 +102,8 @@ fun SettingsContent(
 
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
-        title = { Text(t("清除课表？", "Clear timetable?")) },
-        text = { Text(t("本机已导入的课程和调课记录将被清除。", "Imported classes and local moves will be removed.")) },
+        title = { Text(t("清空当前课表？", "Clear this timetable?")) },
+        text = { Text(t("当前课表的全部课程和调课记录将被清除，可在课表页撤销。", "All classes and moves in this timetable will be removed. You can undo this on the timetable page.")) },
         confirmButton = { TextButton(onClick = { confirmClear = false; onClearTimetable() }) { Text(t("清除", "Clear")) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(t("取消", "Cancel")) } },
     )
@@ -117,6 +118,9 @@ fun SettingsContent(
         item {
             SmallTitle(text = t("学期与课表", "Semester"))
             SettingsCard {
+                SettingRow(icon = AppIcons.Week, title = t("我的课表", "Timetables"),
+                    subtitle = t("${state.timetable?.name.orEmpty()} · 共 ${state.library.timetables.size} 张", "${state.timetable?.name.orEmpty()} · ${state.library.timetables.size} total"),
+                    onClick = onOpenTimetables)
                 SettingRow(icon = AppIcons.FileUpload, title = t("导入课表", "Import timetable"),
                     subtitle = state.schedule?.let { t("最近导入：${formatTime(it.fetchedAt)}", "Last import: ${formatTime(it.fetchedAt)}") }, onClick = onImport)
                 SettingRow(icon = AppIcons.CalendarMonth, title = t("开学日期", "Term start"), subtitle = state.termStart?.format(dateFormatter) ?: t("未设置", "Not set"), onClick = { showStartPicker = true })
@@ -127,13 +131,9 @@ fun SettingsContent(
         item {
             SmallTitle(text = t("显示", "Appearance"))
             SettingsCard {
-                SwitchPreference(checked = state.hideEvening, onCheckedChange = onHideEvening,
-                    startAction = { PreferenceIcon(AppIcons.VisibilityOff) },
-                    title = t("隐藏最后两节", "Hide last two periods"))
-                SwitchPreference(checked = state.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                    onCheckedChange = onDynamicColor, enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                    startAction = { PreferenceIcon(AppIcons.Palette) },
-                    title = t("系统动态取色", "Wallpaper colours"))
+                SettingRow(icon = AppIcons.Palette, title = t("外观与显示", "Appearance"),
+                    subtitle = listOf(state.ui.themeMode.label, state.ui.density.label, state.ui.cardStyle.label).joinToString(" · "),
+                    onClick = onOpenAppearance)
             }
         }
         item {
@@ -142,11 +142,20 @@ fun SettingsContent(
                 SwitchPreference(checked = state.classNotify, onCheckedChange = onClassNotify,
                     startAction = { PreferenceIcon(AppIcons.NotificationsActive) },
                     title = t("上课提醒", "Class reminders"), summary = t("提前 15 分钟提醒", "15 minutes before class"))
-                if (state.schedule != null) SettingRow(icon = AppIcons.EditCalendar, title = t("同步到系统日历", "Sync to calendar"), onClick = onSyncCalendar)
+                if (state.timetable?.courses?.isNotEmpty() == true) SettingRow(icon = AppIcons.EditCalendar, title = t("同步到系统日历", "Sync to calendar"), onClick = onSyncCalendar)
             }
         }
-        if (state.schedule != null) item {
-            SettingsCard { SettingRow(icon = AppIcons.DeleteSweep, title = t("清除已导入的课表", "Clear imported timetable"), onClick = { confirmClear = true }) }
+        item {
+            SmallTitle(text = t("数据", "Data"))
+            SettingsCard {
+                SettingRow(icon = AppIcons.Backup, title = t("导出备份", "Export backup"),
+                    subtitle = t("全部课表、调课记录与外观设置，保存为 JSON 文件", "All timetables, moves and appearance settings as a JSON file"), onClick = onExportBackup)
+                SettingRow(icon = AppIcons.Restore, title = t("从备份恢复", "Restore from backup"),
+                    subtitle = t("会替换本机全部课表", "Replaces all timetables on this device"), onClick = onRestoreBackup)
+                if (state.timetable?.courses?.isNotEmpty() == true) {
+                    SettingRow(icon = AppIcons.DeleteSweep, title = t("清空当前课表", "Clear this timetable"), onClick = { confirmClear = true })
+                }
+            }
         }
         // ---- 系统关于与隐私说明 ----
         item {

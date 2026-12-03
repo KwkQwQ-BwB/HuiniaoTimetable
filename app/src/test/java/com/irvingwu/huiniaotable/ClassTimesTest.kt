@@ -1,6 +1,5 @@
 package com.irvingwu.huiniaotable
 
-import com.irvingwu.huiniaotable.data.AppState
 import com.irvingwu.huiniaotable.data.CampusBuilding
 import com.irvingwu.huiniaotable.data.ClassTimes
 import com.irvingwu.huiniaotable.data.ClockTime
@@ -266,8 +265,7 @@ class ClassTimesTest {
 
     @Test
     fun `只有工作日课程时隐藏周末`() {
-        val state = AppState(
-            schedule = scheduleOn(listOf(1, 2, 3, 4, 5)),
+        val state = stateOf(schedule = scheduleOn(listOf(1, 2, 3, 4, 5)),
             termStart = monday,
             weekendMode = WeekendMode.Auto,
         )
@@ -277,8 +275,7 @@ class ClassTimesTest {
 
     @Test
     fun `周六有课就只显示周六这一列`() {
-        val state = AppState(
-            schedule = scheduleOn(listOf(1, 2, 3, 4, 5, 6)),
+        val state = stateOf(schedule = scheduleOn(listOf(1, 2, 3, 4, 5, 6)),
             termStart = monday,
             weekendMode = WeekendMode.Auto,
         )
@@ -287,8 +284,7 @@ class ClassTimesTest {
 
     @Test
     fun `周日有课就只显示周日这一列`() {
-        val state = AppState(
-            schedule = scheduleOn(listOf(1, 2, 3, 4, 5, 7)),
+        val state = stateOf(schedule = scheduleOn(listOf(1, 2, 3, 4, 5, 7)),
             termStart = monday,
             weekendMode = WeekendMode.Auto,
         )
@@ -297,8 +293,7 @@ class ClassTimesTest {
 
     @Test
     fun `周末两天都有课就两列都显示`() {
-        val state = AppState(
-            schedule = scheduleOn(listOf(1, 3, 6, 7)),
+        val state = stateOf(schedule = scheduleOn(listOf(1, 3, 6, 7)),
             termStart = monday,
             weekendMode = WeekendMode.Auto,
         )
@@ -314,8 +309,7 @@ class ClassTimesTest {
             source = "测试",
             fetchedAt = 0L,
         )
-        val state = AppState(
-            schedule = scheduleOn(listOf(1, 2, 3, 4, 5)), // 周三有课
+        val state = stateOf(schedule = scheduleOn(listOf(1, 2, 3, 4, 5)), // 周三有课
             termStart = monday,
             holidays = holidays,
             makeupOverrides = mapOf(saturday to 3), // 补周三的课
@@ -334,8 +328,7 @@ class ClassTimesTest {
             source = "测试",
             fetchedAt = 0L,
         )
-        val state = AppState(
-            schedule = scheduleOn(listOf(1, 2, 3)), // 周四(4)本来就没课
+        val state = stateOf(schedule = scheduleOn(listOf(1, 2, 3)), // 周四(4)本来就没课
             termStart = monday,
             holidays = holidays,
             makeupOverrides = mapOf(saturday to 4), // 补周四的课 -> 没课
@@ -347,18 +340,17 @@ class ClassTimesTest {
 
     @Test
     fun `强制显示与强制隐藏优先`() {
-        val base = AppState(schedule = scheduleOn(listOf(1, 2)), termStart = monday)
-        assertEquals((1..7).toList(), base.copy(weekendMode = WeekendMode.Always).visibleDays(1))
+        assertEquals((1..7).toList(), stateOf(scheduleOn(listOf(1, 2)), monday, WeekendMode.Always).visibleDays(1))
         assertEquals(
             listOf(1, 2, 3, 4, 5),
-            base.copy(weekendMode = WeekendMode.Hide, schedule = scheduleOn(listOf(1, 6))).visibleDays(1),
+            stateOf(scheduleOn(listOf(1, 6)), monday, WeekendMode.Hide).visibleDays(1),
         )
     }
 
     @Test
     fun `最大周次严格以实际排课周次为准避免手势滑到20多周空白`() {
         val sched = scheduleOn(listOf(1, 2)).copy(maxWeek = 30, lastTeachingWeek = 18)
-        val state = AppState(schedule = sched, currentWeek = 5, termStart = monday)
+        val state = stateOf(schedule = sched, currentWeek = 5, termStart = monday)
         assertEquals("即使教务系统HTML写了30周，最大可用周次也必须是18", 18, state.maxWeek)
     }
 
@@ -369,14 +361,14 @@ class ClassTimesTest {
         assertEquals(4, defaultSlot)
 
         // AppState 默认未指定 (0) 时生效第 4 节
-        val state = AppState(termStart = monday)
+        val state = stateOf(termStart = monday)
         assertEquals(0, state.lunchBreakSlotOverride)
         assertEquals(4, state.effectiveLunchBreakSlot)
     }
 
     @Test
     fun `自定义午休开始节次生效与重置`() {
-        val state = AppState(termStart = monday, lunchBreakSlotOverride = 2)
+        val state = stateOf(termStart = monday, lunchBreakSlotOverride = 2)
         assertEquals(2, state.effectiveLunchBreakSlot)
 
         val resetState = state.copy(lunchBreakSlotOverride = 0)

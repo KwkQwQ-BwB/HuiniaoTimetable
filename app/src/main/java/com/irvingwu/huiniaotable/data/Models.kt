@@ -70,9 +70,18 @@ data class Course(
     val startSlot: Int = 1,
     val endSlot: Int = 2,
     val weeks: List<Int> = emptyList(),
-    /** 该课程落在课表的第几行（对应 [Schedule.slotRows] 的下标）。 */
+    /** 该课程落在课表的第几行（对应 [Schedule.slotRows] 的下标）；导入后恒为 startSlot - 1。 */
     val rowIndex: Int = startSlot - 1,
+    /** 稳定标识：调课、撤销和备份都靠它定位，编辑课程字段不会让调课记录失效。 */
+    val id: String = "",
+    /** 用户自定义的课程颜色（ARGB），为空时按课程名自动配色。 */
+    val color: Int? = null,
+    val note: String? = null,
+    /** 手动添加的课程：重新导入时保留。 */
+    val manual: Boolean = false,
 ) {
+    val span: Int get() = (endSlot - startSlot + 1).coerceAtLeast(1)
+
     val key: String
         get() = listOf(
             name, classLabel.orEmpty(), teacher.orEmpty(), room.orEmpty(),
@@ -104,6 +113,10 @@ data class Course(
         put("endSlot", endSlot)
         put("rowIndex", rowIndex)
         put("weeks", JSONArray(weeks))
+        put("id", id)
+        color?.let { put("color", it) }
+        note?.let { put("note", it) }
+        if (manual) put("manual", true)
     }
 
     companion object {
@@ -119,6 +132,10 @@ data class Course(
             endSlot = o.optInt("endSlot", 2),
             weeks = o.optJSONArray("weeks").toIntList(),
             rowIndex = o.optInt("rowIndex", 0),
+            id = o.optString("id"),
+            color = if (o.has("color") && !o.isNull("color")) o.optInt("color") else null,
+            note = o.optNullableString("note"),
+            manual = o.optBoolean("manual", false),
         )
     }
 }

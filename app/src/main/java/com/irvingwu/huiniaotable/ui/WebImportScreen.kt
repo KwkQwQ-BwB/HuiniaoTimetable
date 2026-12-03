@@ -22,6 +22,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.irvingwu.huiniaotable.data.AppState
+import com.irvingwu.huiniaotable.data.ImportDiff
+import com.irvingwu.huiniaotable.data.ImportMode
+import com.irvingwu.huiniaotable.data.withCourseIds
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.irvingwu.huiniaotable.data.KbParser
 import com.irvingwu.huiniaotable.data.TimetableFile
 import com.irvingwu.huiniaotable.t
@@ -38,7 +43,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbParser.Parsed, String) -> Unit) {
+fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbParser.Parsed, String, ImportMode) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var address by rememberSaveable { mutableStateOf(state.jwxtBaseUrl) }
@@ -144,23 +149,48 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
         }
     }
     preview?.let { parsed ->
-        val schedule = parsed.schedule
-        WindowDialog(show = true, title = t("确认导入", "Import timetable?"), onDismissRequest = { if (!busy) preview = null }) {
+        val schedule = remember(parsed) { parsed.schedule.withCourseIds() }
+        val existing = state.timetable?.courses.orEmpty()
+        val diff = remember(parsed, existing) { ImportDiff.of(existing, schedule.courses) }
+        fun save(mode: ImportMode) {
+            busy = true
+            scope.launch {
+                try { onSave(parsed, site?.let { Uri.parse(it).buildUpon().clearQuery().fragment(null).build().toString() }.orEmpty(), mode); onBack() }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (failure: Exception) { error = failure.localizedMessage; preview = null }
+                finally { busy = false }
+            }
+        }
+        WindowDialog(show = true, title = t("核对导入结果", "Review import"), onDismissRequest = { if (!busy) preview = null }) {
             val names = schedule.courses.map { it.name }.distinct()
-            Text(t("${names.size} 门课程 · 至第 ${schedule.lastTeachingWeek} 周", "${names.size} courses · through week ${schedule.lastTeachingWeek}"))
-            Text(names.take(3).joinToString("、"), color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(vertical = 8.dp))
-            if (state.schedule != null) Text(t("确认后替换本机课表。", "This replaces the timetable on this device."))
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(text = t("取消", "Cancel"), enabled = !busy, onClick = { preview = null }, modifier = Modifier.weight(1f))
-                TextButton(text = t("导入", "Import"), colors = ButtonDefaults.textButtonColorsPrimary(), enabled = !busy, onClick = {
-                    busy = true
-                    scope.launch {
-                        try { onSave(parsed, site?.let { Uri.parse(it).buildUpon().clearQuery().fragment(null).build().toString() }.orEmpty()); onBack() }
-                        catch (cancel: CancellationException) { throw cancel }
-                        catch (failure: Exception) { error = failure.localizedMessage; preview = null }
-                        finally { busy = false }
+            Text(t("${names.size} 门课程 · ${schedule.courses.size} 个时段 · 至第 ${schedule.lastTeachingWeek} 周",
+                "${names.size} courses · ${schedule.courses.size} slots · through week ${schedule.lastTeachingWeek}"), fontWeight = FontWeight.Medium)
+            if (existing.isNotEmpty()) Text(
+                t("与当前课表相比：新增 ${diff.added} · 移除 ${diff.removed} · 不变 ${diff.kept}" + if (diff.manualKept > 0) " · 手动课程 ${diff.manualKept} 门保留" else "",
+                    "Compared with now: ${diff.added} new · ${diff.removed} removed · ${diff.kept} unchanged" + if (diff.manualKept > 0) " · ${diff.manualKept} manual kept" else ""),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 4.dp),
+            )
+            Column(Modifier.padding(vertical = 8.dp).heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                schedule.courses.forEach { c ->
+                    Column {
+                        Text(c.name, fontWeight = FontWeight.Medium)
+                        Text(listOfNotNull(c.dayText, c.slotText, c.weekText, c.room).joinToString(" · "),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
                     }
-                }, modifier = Modifier.weight(1f))
+                }
+                if (schedule.unscheduled.isNotEmpty()) Text(t("另有 ${schedule.unscheduled.size} 门无课表课程", "${schedule.unscheduled.size} unscheduled courses"),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+            }
+            if (existing.isNotEmpty()) Text(t("更新当前课表会保留手动添加的课程，以及未变化课程的调课记录。", "Updating keeps manually added classes and moves of unchanged classes."),
+                fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(text = t("取消", "Cancel"), enabled = !busy, onClick = { preview = null }, modifier = Modifier.weight(1f))
+                    TextButton(text = if (existing.isEmpty()) t("导入", "Import") else t("更新当前课表", "Update current"),
+                        colors = ButtonDefaults.textButtonColorsPrimary(), enabled = !busy, onClick = { save(ImportMode.UpdateActive) }, modifier = Modifier.weight(1f))
+                }
+                if (existing.isNotEmpty()) TextButton(text = t("另存为新课表（换学期）", "Save as new timetable (new term)"), enabled = !busy,
+                    onClick = { save(ImportMode.NewTimetable) }, modifier = Modifier.fillMaxWidth())
             }
         }
     }

@@ -25,7 +25,7 @@ data class CourseColors(
  *    会跟随壁纸基色整体偏移，关闭时跟随灰鸟青品牌色，始终保持同一套视觉气质；
  *  - 同一门课按课程名归一化后始终命中同一色相，保证「同一课程同一颜色」。
  */
-class CoursePalette internal constructor(private val tones: List<CourseColors>) {
+class CoursePalette internal constructor(private val tones: List<CourseColors>, private val dark: Boolean) {
 
     private val cache = HashMap<String, CourseColors>()
 
@@ -35,6 +35,10 @@ class CoursePalette internal constructor(private val tones: List<CourseColors>) 
     /** 取某门课的配色；[key] 传课程名即可。 */
     fun forKey(key: String): CourseColors =
         cache.getOrPut(key) { tones[mix(key) % tones.size] }
+
+    /** 取某门课的配色：用户自定义过颜色时按该颜色的色相生成同样明度关系的三段色。 */
+    fun forCourse(course: com.irvingwu.huiniaotable.data.Course): CourseColors =
+        course.color?.let { argb -> cache.getOrPut("#$argb") { toneFor(Color(argb).hueDegrees(), dark) } } ?: forKey(course.name)
 
     /** 稳定的整数哈希：同一个 key 永远得到同一个下标（不依赖运行环境）。 */
     private fun mix(key: String): Int {
@@ -47,6 +51,12 @@ class CoursePalette internal constructor(private val tones: List<CourseColors>) 
         return hash and 0x7fffffff
     }
 }
+
+/** 课程颜色选择器里的 12 个色相（存为 ARGB，实际显示时按主题明暗换算明度）。 */
+val COURSE_COLOR_CHOICES: List<Int> = (0 until 12).map { Color.hsl(it * 30f, 0.6f, 0.5f).toArgbInt() }
+
+private fun Color.toArgbInt(): Int =
+    ((alpha * 255 + .5f).toInt() shl 24) or ((red * 255 + .5f).toInt() shl 16) or ((green * 255 + .5f).toInt() shl 8) or (blue * 255 + .5f).toInt()
 
 /** 课程色板容量：16 种色相，兼顾色彩丰富度与相邻色相的可辨识度。 */
 private const val HUE_COUNT = 16
@@ -65,7 +75,7 @@ private fun buildCoursePalette(seed: Color, dark: Boolean): CoursePalette {
         val hue = (baseHue + index * (360f / HUE_COUNT)) % 360f
         toneFor(hue, dark)
     }
-    return CoursePalette(tones)
+    return CoursePalette(tones, dark)
 }
 
 private fun toneFor(hue: Float, dark: Boolean): CourseColors =

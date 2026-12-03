@@ -20,36 +20,20 @@ import java.time.temporal.ChronoUnit
 
 enum class Phase { Loading, LoggedOut, Ready }
 
-/**
- * 某门课某次上课的具体排布（对应一个原始教学周 [originWeek]）。
- * 调课后该次课实际落在 [week] 周的星期 [day] 第 [row] 大节。
- */
-data class CourseOccurrence(
-    val originWeek: Int,
-    val week: Int,
-    val day: Int,
-    val row: Int,
-)
-
-/** 表示某次课被调走、原位不再显示的哨兵位置。 */
-private val REMOVED_POSITION = -1 to -1
+/** 提示条上可附带的操作。 */
+enum class MessageAction { Undo }
 
 data class AppState(
     val phase: Phase = Phase.Loading,
     val jwxtBaseUrl: String = Prefs.DEFAULT_JWXT_BASE_URL,
     val scheduleConfigName: String = tr("标准高校作息表", "Standard University Schedule"),
-    val schedule: Schedule? = null,
+    val library: Library = Library.Empty,
     val terms: List<KbParser.Term> = emptyList(),
-    val term: String = "",
     val currentWeek: Int = 1,
     val selectedWeek: Int = 1,
     val selectedWeekTouched: Boolean = false,
-    val fetchedAt: Long = 0L,
-    val lastRefreshDay: String? = null,
-    val termStart: LocalDate? = null,
     val campus: Campus = Campus.Default,
     val building: CampusBuilding? = null,
-    val weekendMode: WeekendMode = WeekendMode.Auto,
     val buildingSchemes: Map<String, CampusBuilding> = emptyMap(),
     val holidays: HolidayYear? = null,
     val holidayOverrides: List<HolidayOverride> = emptyList(),
@@ -61,25 +45,31 @@ data class AppState(
     val makeupGuesses: Map<LocalDate, Int> = emptyMap(),
     /** 用户手动改过的调休补课设置（0 表示不补课）。 */
     val makeupOverrides: Map<LocalDate, Int> = emptyMap(),
-    val dynamicColor: Boolean = true,
     val classNotify: Boolean = false,
     /** 中午时段 / 午休开始节次设置（0 表示自动跟随相差最大的两节）。 */
     val lunchBreakSlotOverride: Int = 0,
-    /** 课表是否隐藏晚自习（第 9-10 节）。 */
-    val hideEvening: Boolean = false,
-    /** 用户手动拖拽调整过的课程位置：courseKey -> 打包后的「星期*100+行号」。 */
-    val coursePlacements: Map<String, Int> = emptyMap(),
+    val ui: UiPrefs = UiPrefs(),
+    val history: History<Timetable> = History(),
     val message: String? = null,
+    val messageAction: MessageAction? = null,
     val messageSeq: Long = 0L,
 ) {
+    /** 当前使用的课表。 */
+    val timetable: Timetable? get() = library.active
+    val schedule: Schedule? get() = timetable?.schedule
+    val termStart: LocalDate? get() = timetable?.termStart
+    val term: String get() = schedule?.term.orEmpty()
+    val fetchedAt: Long get() = schedule?.fetchedAt ?: 0L
+    val weekendMode: WeekendMode get() = ui.weekendMode
+    val hideEvening: Boolean get() = ui.hideLastTwo
+    val dynamicColor: Boolean get() = ui.dynamicColor
+
     /**
-     * 课表的最大周次：严格以实际有排课的教学周（[Schedule.lastTeachingWeek]）为准，
-     * 杜绝教务网页端下拉框预设的 30 周占位导致手势可以滑到 20 多周空白周。
-     * 若当前周已推进超过排课周（如期末考试周），则自适应允许显示至当前周。
+     * 课表的最大周次：以实际有排课的教学周为准，杜绝教务下拉框预设的 30 周占位；
+     * 若当前周已超过排课周（如考试周），则允许显示至当前周。
      */
     val maxWeek: Int
-        get() = (schedule?.lastTeachingWeek ?: schedule?.maxWeek ?: 18)
-            .coerceAtLeast(currentWeek)
+        get() = (timetable?.weekCount ?: 18).coerceAtLeast(currentWeek)
 
     val lastTeachingWeek: Int get() = maxWeek
 
@@ -118,157 +108,16 @@ data class AppState(
     fun schemeForKey(key: String): CampusBuilding =
         ClassTimes.schemeForKey(key, buildingSchemes) ?: timeTable
 
-    /** 排布键：第几周 + 课程 key，实现「按周」调课。 */
-    fun placementKeyOf(course: Course, week: Int): String = "$week#${course.key}"
+    private val weekCache = java.util.concurrent.ConcurrentHashMap<Int, List<Occurrence>>()
 
-    /**
-     * 计算某门课在整个学期各个教学周的全部实际排布情况（含手动调课）。
-     * 课程的每个原始教学周次（[CourseOccurrence.originWeek]）对应一次课。
-     */
-    fun occurrencesOf(course: Course): List<CourseOccurrence> {
-        val totalTeachingWeeks = (1..maxWeek).toList()
-        val baseWeeks = if (course.weeks.isNotEmpty()) course.weeks else totalTeachingWeeks
-        val prefix = "#${course.key}"
-        val extraOriginWeeks = coursePlacements.keys
-            .filter { it.endsWith(prefix) }
-            .mapNotNull { it.substringBefore('#').toIntOrNull() }
-            .filter { it !in baseWeeks }
-        val allOriginWeeks = (baseWeeks + extraOriginWeeks).distinct()
-        return allOriginWeeks.mapNotNull { originWeek ->
-            val packed = coursePlacements[placementKeyOf(course, originWeek)]
-            when {
-                packed == null -> {
-                    CourseOccurrence(
-                        originWeek = originWeek,
-                        week = originWeek,
-                        day = course.dayOfWeek,
-                        row = course.rowIndex,
-                    )
-                }
-                packed <= 0 -> null
-                packed < 1000 -> {
-                    // 兼容旧格式（同周内移动）：week 仍为 originWeek，packed 为 day * 100 + row
-                    CourseOccurrence(
-                        originWeek = originWeek,
-                        week = originWeek,
-                        day = packed / 100,
-                        row = packed % 100,
-                    )
-                }
-                else -> {
-                    // 新格式：targetWeek * 10000 + day * 100 + row
-                    val targetWeek = packed / 10000
-                    val day = (packed % 10000) / 100
-                    val row = packed % 100
-                    CourseOccurrence(
-                        originWeek = originWeek,
-                        week = targetWeek,
-                        day = day,
-                        row = row,
-                    )
-                }
-            }
-        }
+    /** 第 [week] 周实际出现的课次（含调课）。按周缓存，界面多次查询不重复计算。 */
+    fun occurrencesInWeek(week: Int): List<Occurrence> {
+        val table = timetable ?: return emptyList()
+        return weekCache.getOrPut(week) { table.occurrencesInWeek(week) }
     }
 
-    /** 某门课在第 [week] 周的全部实际上课位置。 */
-    fun positionsOf(course: Course, week: Int): List<Pair<Int, Int>> {
-        val prefix = "#${course.key}"
-        val hasAnyPlacement = coursePlacements.keys.any { it.endsWith(prefix) }
-        val baseWeeks = if (course.weeks.isNotEmpty()) course.weeks else (1..maxWeek).toList()
-        if (!hasAnyPlacement) {
-            return if (baseWeeks.contains(week)) {
-                listOf(course.dayOfWeek to course.rowIndex)
-            } else {
-                emptyList()
-            }
-        }
-
-        val result = mutableListOf<Pair<Int, Int>>()
-
-        // 1. 本周如果原本有此课，查看本周的记录是否还在 / 改变了同周位置 / 调往它周
-        val thisWeekPacked = coursePlacements[placementKeyOf(course, week)]
-        if (thisWeekPacked == null) {
-            if (baseWeeks.contains(week)) {
-                result.add(course.dayOfWeek to course.rowIndex)
-            }
-        } else if (thisWeekPacked in 1..999) {
-            result.add(thisWeekPacked / 100 to thisWeekPacked % 100)
-        } else if (thisWeekPacked >= 1000 && thisWeekPacked / 10000 == week) {
-            result.add((thisWeekPacked % 10000) / 100 to thisWeekPacked % 100)
-        }
-
-        // 2. 从其他周次调入本周的课程
-        coursePlacements.forEach { (key, packed) ->
-            if (key.endsWith(prefix) && packed >= 1000 && packed / 10000 == week) {
-                val originWeek = key.substringBefore('#').toIntOrNull()
-                if (originWeek != week) {
-                    result.add((packed % 10000) / 100 to packed % 100)
-                }
-            }
-        }
-
-        return result
-    }
-
-    /** 这门课在第 [week] 周是否有排布记录。 */
-    fun hasPlacement(course: Course, week: Int): Boolean =
-        coursePlacements.containsKey(placementKeyOf(course, week))
-
-    /**
-     * 课表里某门课在第 [week] 周显示的位置（星期, 行号）。
-     * 若该周无此课程排布则返回 [REMOVED_POSITION]（不显示）。
-     */
-    fun positionOf(course: Course, week: Int): Pair<Int, Int> =
-        positionsOf(course, week).firstOrNull() ?: REMOVED_POSITION
-
-    /** 这门课是否在任意教学周被手动调过。 */
-    fun isCourseMoved(course: Course): Boolean =
-        coursePlacements.keys.any { it.endsWith("#${course.key}") }
-
-    /** 这门课被手动调到的目标周（升序）。 */
-    fun placementWeeksOf(course: Course): List<Int> =
-        occurrencesOf(course)
-            .filter { occ ->
-                val packed = coursePlacements[placementKeyOf(course, occ.originWeek)]
-                packed != null && (occ.week != occ.originWeek || occ.day != course.dayOfWeek || occ.row != course.rowIndex)
-            }
-            .map { it.week }
-            .distinct()
-            .sorted()
-
-    /** 这门课被调走（源周原位消失）的周（升序）。 */
-    fun removedWeeksOf(course: Course): List<Int> =
-        coursePlacements.entries
-            .filter { it.key.endsWith("#${course.key}") }
-            .mapNotNull { entry ->
-                val originWeek = entry.key.substringBefore('#').toIntOrNull() ?: return@mapNotNull null
-                val packed = entry.value
-                val targetWeek = when {
-                    packed <= 0 -> 0
-                    packed < 1000 -> originWeek
-                    else -> packed / 10000
-                }
-                if (targetWeek != originWeek) originWeek else null
-            }
-            .distinct()
-            .sorted()
-
-    /** 被手动调过课的课程门数（去重）。 */
-    val movedCourseCount: Int
-        get() = coursePlacements.keys.map { it.substringAfter('#') }.distinct().size
-
-    /**
-     * 按「调课生效后」的位置取某格课程（用于课表网格渲染）。
-     */
-    fun displayCoursesAt(day: Int, row: Int, week: Int): List<Course> =
-        schedule?.courses?.filter { course ->
-            positionsOf(course, week).any { it.first == day && it.second == row }
-        } ?: emptyList()
-
-    /** 某个格子这一周是不是空的（可放置）。 */
-    fun isSlotEmpty(day: Int, row: Int, week: Int): Boolean =
-        displayCoursesAt(day, row, week).isEmpty()
+    /** 被手动调过课的课程门数。 */
+    val movedCourseCount: Int get() = timetable?.changedCourseCount ?: 0
 
     /** 某一周的 7 个日期。 */
     fun datesOf(week: Int): List<LocalDate> {
@@ -277,23 +126,27 @@ data class AppState(
         return (0..6).map { monday.plusDays(it.toLong()) }
     }
 
-    internal fun classesOnDate(date: LocalDate): List<Course> {
-        val timetable = schedule ?: return emptyList()
-        val start = termStart ?: return emptyList()
+    /** 某个日期属于第几教学周；不在学期内返回 null。 */
+    fun weekOf(date: LocalDate): Int? {
+        val start = termStart ?: return null
         val monday = start.minusDays((start.dayOfWeek.value - 1).toLong())
         val days = ChronoUnit.DAYS.between(monday, date)
-        if (days < 0 || days >= maxWeek * 7L || isOffDay(date)) return emptyList()
-        val week = (days / 7).toInt() + 1
-        val day = displayDayOfWeek(date, week)
-        return timetable.courses.flatMap { course ->
-            positionsOf(course, week).distinct().mapNotNull { (weekday, row) ->
-                if (weekday != day) return@mapNotNull null
-                val first = timetable.slotRows.getOrNull(row)?.startSlot ?: return@mapNotNull null
-                course.copy(dayOfWeek = date.dayOfWeek.value, rowIndex = row, startSlot = first,
-                    endSlot = first + course.endSlot - course.startSlot)
-            }
-        }.sortedBy { it.startSlot }
+        if (days < 0 || days >= maxWeek * 7L) return null
+        return (days / 7).toInt() + 1
     }
+
+    /** 某个日期实际上的课次（已处理放假、调休补课和调课）。 */
+    fun occurrencesOnDate(date: LocalDate): List<Occurrence> {
+        val week = weekOf(date) ?: return emptyList()
+        if (isOffDay(date)) return emptyList()
+        val day = displayDayOfWeek(date, week)
+        return occurrencesInWeek(week).filter { it.day == day }
+    }
+
+    /** 某个日期的课，课程的星期和节次已换成实际上课的位置（供通知、小组件、日历使用）。 */
+    internal fun classesOnDate(date: LocalDate): List<Course> = occurrencesOnDate(date).map {
+        it.course.copy(dayOfWeek = date.dayOfWeek.value, startSlot = it.startSlot, endSlot = it.endSlot, rowIndex = it.startSlot - 1)
+    }.sortedBy { it.startSlot }
 
     fun holidayOn(date: LocalDate): HolidayDay? = holidays?.dayOn(date)
 
@@ -320,7 +173,7 @@ data class AppState(
 
     /** 这一周里某个星期几是否有课。 */
     fun hasCoursesOn(dayOfWeek: Int, week: Int): Boolean =
-        schedule?.courses?.any { positionsOf(it, week).any { position -> position.first == dayOfWeek } } == true
+        occurrencesInWeek(week).any { it.day == dayOfWeek }
 
     /**
      * 这一列实际按星期几的课显示。调休上班日优先按「补的那天」，
@@ -367,9 +220,6 @@ data class AppState(
     /** 这一周是否会显示任何一列周末。 */
     fun showWeekendFor(week: Int): Boolean = visibleDays(week).any { it >= 6 }
 
-    /** 当前查看的那一周是否显示周末。 */
-    val showWeekend: Boolean get() = showWeekendFor(selectedWeek)
-
     /** 本年需要处理的调休上班日。 */
     val makeupWorkdays: List<HolidayDay>
         get() = holidays?.days?.values
@@ -380,69 +230,89 @@ data class AppState(
     fun makeupGuessFor(date: LocalDate): Int? = effectiveGuesses[date]
 }
 
+/** 导入新课表时：更新当前课表，还是另建一张（换学期）。 */
+enum class ImportMode { UpdateActive, NewTimetable }
+
 /**
- * 课表仓库：课表导入、缓存、当前周次、调休数据都在这里。
+ * 课表仓库：课表库（多张课表）、撤销历史、个性化设置、调休数据都在这里。
  *
- * 课表只通过「网页登录导入」更新，App 不在本地保存任何账号凭据；
- * 顶栏与设置页的更新入口都会重新打开网页导入。
+ * 课表只通过「网页 / 文件导入」或手动编辑更新，App 不在本地保存任何账号凭据。
+ * 所有课表编辑都经 [edit] 统一校验、记录撤销历史并持久化，界面只读 [state]。
  */
 object TimetableRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val holidayMutex = Mutex()
 
+    /** 单线程写盘，保证保存顺序与编辑顺序一致。 */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val diskDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     private val _state = MutableStateFlow(AppState())
 
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     private var prefsOrNull: Prefs? = null
+    private var store: TimetableStore? = null
     private var launchHandled = false
 
     private val prefs: Prefs
         get() = prefsOrNull ?: error("TimetableRepository.init() 还没有被调用")
 
+    @Synchronized
     fun init(context: Context) {
         if (prefsOrNull != null) return
         val prefs = Prefs(context)
         prefsOrNull = prefs
+        val store = TimetableStore(context.filesDir)
+        this.store = store
 
         prefs.scheduleConfigJson?.let { ClassTimes.importJson(it) }
-        val cached = Schedule.parse(prefs.scheduleJson)
-        val saved = cached?.byPeriod()
-        if (saved != null && saved !== cached) {
-            val placements = cached.placementsByPeriod(parseCoursePlacements(prefs.coursePlacementsJson))
-            prefs.savePeriodAxis(saved, serializeCoursePlacements(placements))
-        }
+        val library = loadLibrary(context, prefs, store)
 
         _state.value = AppState(
             jwxtBaseUrl = prefs.jwxtBaseUrl,
             scheduleConfigName = ClassTimes.configName,
-            // 有缓存课表就先展示，需要更新时再从网页重新导入。
-            phase = if (saved != null) Phase.Ready else Phase.LoggedOut,
-            schedule = saved,
-            term = prefs.term.orEmpty(),
-            fetchedAt = saved?.fetchedAt ?: prefs.fetchedAt,
-            lastRefreshDay = prefs.lastRefreshDay,
-            termStart = prefs.termStart,
+            phase = if (library.active?.courses?.isNotEmpty() == true) Phase.Ready else Phase.LoggedOut,
+            library = library,
             campus = prefs.campus,
             building = prefs.building,
-            weekendMode = prefs.weekendMode,
             buildingSchemes = parseBuildingSchemes(prefs.buildingSchemesJson),
             holidayFetchedAt = prefs.holidayFetchedAt,
             holidayRegion = prefs.holidayRegion,
             holidaySource = prefs.holidaySource,
             holidayCustomMirror = prefs.holidayCustomMirror,
-            dynamicColor = prefs.dynamicColor,
             classNotify = prefs.classNotifyEnabled,
             lunchBreakSlotOverride = prefs.lunchBreakSlot,
-            hideEvening = prefs.hideEvening,
-            coursePlacements = parseCoursePlacements(prefs.coursePlacementsJson),
+            ui = prefs.uiPrefs,
         )
         reloadHolidays()
         recomputeWeeks()
     }
 
-    /** App 进程启动时调用一次：处理每天第一次启动自动更新课表 + 调休数据。 */
+    /**
+     * 读取课表库。没有课表库时从旧版缓存迁移；课表库文件损坏时先改名留存，绝不覆盖用户数据。
+     */
+    private fun loadLibrary(context: Context, prefs: Prefs, store: TimetableStore): Library {
+        if (store.exists()) {
+            store.load()?.let { return it }
+            val corrupt = java.io.File(context.filesDir, "timetables.json")
+            corrupt.renameTo(java.io.File(context.filesDir, "timetables.corrupt-${System.currentTimeMillis()}.json"))
+        }
+        val migrated = LibraryCodec.migrateLegacy(prefs.legacyScheduleJson, prefs.legacyPlacementsJson, prefs.legacyTermStart,
+            tr("我的课表", "My timetable"))
+        val library = migrated ?: newLibrary(prefs.legacyTermStart)
+        runCatching { store.save(library) }.onSuccess { if (migrated != null) prefs.clearLegacySchedule() }
+        return library
+    }
+
+    private fun newLibrary(termStart: LocalDate? = null): Library {
+        val timetable = Timetable(id = newId("t"), name = tr("我的课表", "My timetable"), termStart = termStart,
+            updatedAt = System.currentTimeMillis())
+        return Library(listOf(timetable), timetable.id)
+    }
+
+    /** App 进程启动时调用一次：按需更新调休数据。 */
     fun onLaunch() {
         if (launchHandled) return
         launchHandled = true
@@ -454,28 +324,172 @@ object TimetableRepository {
         }
     }
 
+    // ------------------------------------------------------------------ 课表编辑
 
-    suspend fun saveImport(parsed: KbParser.Parsed, baseUrl: String) = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        val schedule = parsed.schedule
-        prefs.scheduleJson = schedule.toJson().toString()
-        prefs.fetchedAt = schedule.fetchedAt
-        prefs.lastRefreshDay = LocalDate.now().toString()
-        prefs.term = schedule.term
-        if (baseUrl.isNotBlank()) prefs.jwxtBaseUrl = baseUrl
-
+    /**
+     * 对当前课表执行一次编辑。成功时记录撤销历史、保存并提示；失败时返回拒绝原因，课表不变。
+     * [label] 会出现在「已撤销：xxx」之类的提示中。
+     */
+    fun edit(label: String, notify: Boolean = true, op: (Timetable) -> EditResult): Rejection? {
+        var rejection: Rejection? = null
+        var changed = false
         _state.update { current ->
-            current.copy(
-                schedule = schedule,
-                terms = parsed.terms,
-                term = schedule.term,
-                fetchedAt = schedule.fetchedAt,
-                lastRefreshDay = prefs.lastRefreshDay,
-                jwxtBaseUrl = prefs.jwxtBaseUrl,
-                phase = Phase.Ready,
-            )
+            rejection = null
+            changed = false
+            val active = current.timetable ?: return@update current.also { rejection = Rejection.NotFound }
+            when (val result = op(active)) {
+                is EditResult.Rejected -> current.also { rejection = result.reason }
+                is EditResult.Ok -> if (result.timetable == active) current else {
+                    changed = true
+                    val updated = result.timetable.copy(updatedAt = System.currentTimeMillis())
+                    current.copy(
+                        library = current.library.replace(updated),
+                        history = current.history.record(label, active),
+                        phase = if (updated.courses.isNotEmpty()) Phase.Ready else current.phase,
+                    ).withMessage(if (notify) label else null, MessageAction.Undo)
+                }
+            }
         }
+        if (changed) { persist(); recomputeWeeks() }
+        return rejection
+    }
+
+    fun undo() = travel(undo = true)
+
+    fun redo() = travel(undo = false)
+
+    private fun travel(undo: Boolean) {
+        var moved = false
+        _state.update { current ->
+            val active = current.timetable ?: return@update current
+            val label = (if (undo) current.history.undoLabel else current.history.redoLabel) ?: return@update current
+            val (target, history) = (if (undo) current.history.undo(active) else current.history.redo(active)) ?: return@update current
+            moved = true
+            current.copy(library = current.library.replace(target), history = history)
+                .withMessage(if (undo) tr("已撤销：$label", "Undone: $label") else tr("已重做：$label", "Redone: $label"), null)
+        }
+        if (moved) { persist(); recomputeWeeks() }
+    }
+
+    private fun AppState.withMessage(text: String?, action: MessageAction?): AppState =
+        if (text == null) this else copy(message = text, messageAction = action, messageSeq = messageSeq + 1)
+
+    private fun persist() {
+        scope.launch(diskDispatcher) {
+            val library = _state.value.library
+            try {
+                store?.save(library)
+            } catch (e: Exception) {
+                pushMessage(tr("保存失败：${e.message.orEmpty()}", "Could not save: ${e.message.orEmpty()}"))
+            }
+        }
+    }
+
+    /** 不进入撤销历史的课表级修改（开学日期、名称等）。 */
+    private fun updateTimetable(id: String, transform: (Timetable) -> Timetable) {
+        _state.update { current ->
+            val table = current.library.timetables.firstOrNull { it.id == id } ?: return@update current
+            current.copy(library = current.library.replace(transform(table).copy(updatedAt = System.currentTimeMillis())))
+        }
+        persist()
         recomputeWeeks()
-        pushMessage(tr("课表已导入", "Timetable imported"))
+    }
+
+    suspend fun saveImport(parsed: KbParser.Parsed, baseUrl: String, mode: ImportMode = ImportMode.UpdateActive) =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            if (baseUrl.isNotBlank()) prefs.jwxtBaseUrl = baseUrl
+            val imported = parsed.schedule
+            if (mode == ImportMode.NewTimetable || _state.value.timetable == null) {
+                val table = Timetable(id = newId("t"), name = imported.termLabel.ifBlank { tr("新课表", "New timetable") },
+                    schedule = imported.withCourseIds(), updatedAt = System.currentTimeMillis())
+                _state.update {
+                    it.copy(library = Library(it.library.timetables + table, table.id), history = History(), terms = parsed.terms,
+                        jwxtBaseUrl = prefs.jwxtBaseUrl, phase = Phase.Ready, selectedWeekTouched = false)
+                }
+                persist()
+                recomputeWeeks()
+                pushMessage(tr("已导入为新课表", "Imported as a new timetable"))
+            } else {
+                edit(tr("导入课表", "Import timetable")) { EditResult.Ok(TimetableEdits.replaceImported(it, imported)) }
+                _state.update { it.copy(terms = parsed.terms, jwxtBaseUrl = prefs.jwxtBaseUrl, phase = Phase.Ready) }
+            }
+        }
+
+    // ------------------------------------------------------------------ 多课表管理
+
+    fun switchTimetable(id: String) {
+        _state.update { current ->
+            if (current.library.timetables.none { it.id == id } || current.library.activeId == id) return@update current
+            val library = current.library.copy(activeId = id)
+            current.copy(library = library, history = History(), selectedWeekTouched = false,
+                phase = if (library.active?.courses?.isNotEmpty() == true) Phase.Ready else Phase.LoggedOut)
+        }
+        persist()
+        recomputeWeeks()
+    }
+
+    fun createTimetable(name: String, copyFrom: String? = null) {
+        _state.update { current ->
+            val source = current.library.timetables.firstOrNull { it.id == copyFrom }
+            val table = source?.copy(id = newId("t"), name = name, updatedAt = System.currentTimeMillis())
+                ?: Timetable(id = newId("t"), name = name, termStart = current.termStart, updatedAt = System.currentTimeMillis())
+            current.copy(library = Library(current.library.timetables + table, table.id), history = History(),
+                selectedWeekTouched = false, phase = if (table.courses.isNotEmpty()) Phase.Ready else Phase.LoggedOut)
+        }
+        persist()
+        recomputeWeeks()
+    }
+
+    fun renameTimetable(id: String, name: String) {
+        val trimmed = name.trim().take(60)
+        if (trimmed.isNotEmpty()) updateTimetable(id) { it.copy(name = trimmed) }
+    }
+
+    /** 删除一张课表；删掉最后一张时自动建一张空白课表。 */
+    fun deleteTimetable(id: String) {
+        _state.update { current ->
+            val remaining = current.library.timetables.filterNot { it.id == id }
+            val library = if (remaining.isEmpty()) newLibrary() else
+                Library(remaining, if (current.library.activeId == id) remaining.first().id else current.library.activeId)
+            current.copy(library = library, history = if (current.library.activeId == id) History() else current.history,
+                phase = if (library.active?.courses?.isNotEmpty() == true) Phase.Ready else Phase.LoggedOut)
+        }
+        persist()
+        recomputeWeeks()
+    }
+
+    // ------------------------------------------------------------------ 备份
+
+    /** 导出全部课表和个性化设置为 JSON 文本。 */
+    fun exportBackup(): String = LibraryCodec.encode(_state.value.library, _state.value.ui.toJson())
+
+    /** 从备份恢复：校验通过后整体替换课表库；失败时抛出带可读信息的异常，现有数据不受影响。 */
+    fun restoreBackup(text: String) {
+        val (library, settings) = LibraryCodec.decode(text)
+        val ui = UiPrefs.fromJson(settings, _state.value.ui)
+        prefs.uiPrefs = ui
+        _state.update {
+            it.copy(library = library, ui = ui, history = History(), selectedWeekTouched = false,
+                phase = if (library.active?.courses?.isNotEmpty() == true) Phase.Ready else Phase.LoggedOut)
+        }
+        persist()
+        recomputeWeeks()
+        pushMessage(tr("已从备份恢复 ${library.timetables.size} 张课表", "Restored ${library.timetables.size} timetable(s)"))
+    }
+
+    // ------------------------------------------------------------------ 个性化
+
+    fun updateUi(transform: (UiPrefs) -> UiPrefs) {
+        _state.update { current ->
+            val updated = transform(current.ui)
+            prefs.uiPrefs = updated
+            current.copy(ui = updated)
+        }
+    }
+
+    fun resetUi() {
+        updateUi { UiPrefs() }
+        pushMessage(tr("已恢复默认外观", "Appearance reset to defaults"))
     }
 
     /** 手动刷新调休数据。 */
@@ -489,8 +503,8 @@ object TimetableRepository {
                 val region = prefs.holidayRegion
                 val source = prefs.holidaySource
                 val customMirror = prefs.holidayCustomMirror
-                val termStart = prefs.termStart
-                val termName = prefs.term
+                val termStart = _state.value.termStart
+                val termName = _state.value.term
                 val data = HolidayClient().fetchMerged(
                     region = region,
                     source = source,
@@ -530,7 +544,7 @@ object TimetableRepository {
     private fun reloadHolidays() {
         val overrides = HolidayOverride.parseList(prefs.holidayOverridesJson)
         val base = HolidayYear.parse(prefs.holidayJson)
-        val effectiveYear = base?.year ?: prefs.termStart?.year ?: LocalDate.now().year
+        val effectiveYear = base?.year ?: _state.value.termStart?.year ?: LocalDate.now().year
         val merged = mergeHolidays(base, overrides, effectiveYear)
         val guesses = merged?.let { MakeupGuesser.guess(it.days) } ?: emptyMap()
         val makeup = parseMakeupOverrides(prefs.makeupOverridesJson)
@@ -623,26 +637,6 @@ object TimetableRepository {
         scope.launch { fetchHolidays(silent = false) }
     }
 
-    /** 清除已导入的课表，回到网页登录导入页。 */
-    fun clearImportedSchedule() {
-        prefs.clearSchedule()
-        _state.update {
-            it.copy(
-                phase = Phase.LoggedOut,
-                schedule = null,
-                terms = emptyList(),
-                term = "",
-                fetchedAt = 0L,
-                lastRefreshDay = null,
-                currentWeek = 1,
-                selectedWeek = 1,
-                selectedWeekTouched = false,
-                coursePlacements = emptyMap(),
-            )
-        }
-        reloadHolidays()
-    }
-
     fun selectWeek(week: Int) {
         _state.update { it.copy(selectedWeek = week.coerceIn(1, it.maxWeek), selectedWeekTouched = true) }
     }
@@ -651,8 +645,6 @@ object TimetableRepository {
         _state.update { it.copy(selectedWeek = it.currentWeek, selectedWeekTouched = false) }
     }
 
-    /** 设置开学第一周的周一，之后当前周次自动推算。 */
-    
     fun setJwxtBaseUrl(url: String) {
         val trimmed = url.trim()
         prefs.jwxtBaseUrl = trimmed
@@ -737,11 +729,10 @@ object TimetableRepository {
         }
     }
 
+    /** 设置开学第一周的周一，之后当前周次自动推算。 */
     fun setTermStart(date: LocalDate) {
-        val monday = mondayOf(date)
-        prefs.termStart = monday
-        _state.update { it.copy(termStart = monday) }
-        recomputeWeeks()
+        val id = _state.value.library.active?.id ?: return
+        updateTimetable(id) { it.copy(termStart = mondayOf(date)) }
     }
 
     fun setCampus(campus: Campus) {
@@ -769,22 +760,7 @@ object TimetableRepository {
         _state.update { it.copy(buildingSchemes = updated) }
     }
 
-    fun setWeekendMode(mode: WeekendMode) {
-        prefs.weekendMode = mode
-        _state.update { it.copy(weekendMode = mode) }
-    }
-
-    fun selectTerm(term: String) {
-        if (term.isBlank() || term == _state.value.term) return
-        prefs.term = term
-        _state.update { it.copy(term = term) }
-        pushMessage(tr("已切换学期，请在网页里切换到对应学期后重新导入课表", "Term changed. Re-import the timetable from the corresponding term page."))
-    }
-
-    fun setDynamicColor(enabled: Boolean) {
-        prefs.dynamicColor = enabled
-        _state.update { it.copy(dynamicColor = enabled) }
-    }
+    fun setWeekendMode(mode: WeekendMode) = updateUi { it.copy(weekendMode = mode) }
 
     /** 开启 / 关闭上课实时通知。 */
     fun setClassNotify(enabled: Boolean) {
@@ -798,84 +774,15 @@ object TimetableRepository {
         _state.update { it.copy(lunchBreakSlotOverride = slot) }
     }
 
-    /** 是否在课表里隐藏晚自习（第 9-10 节）。 */
-    fun setHideEvening(enabled: Boolean) {
-        prefs.hideEvening = enabled
-        _state.update { it.copy(hideEvening = enabled) }
-    }
-
-    /**
-     * 调课：把某门课在第 [fromWeek] 周的那一次上课，挪到第 [toWeek] 周的星期 [day] 第 [row] 大节。
-     * 若指定了 [fromDay] 和 [fromRow]，则精准移动该格子里的那次课（支持同周多节独立拖拽）。
-     * 跨周时源周（[fromWeek]）的原位会被移除，而目标周原有的其他课保持完好——即「一次课换个时间/周上」，而不是覆盖那一周的课。
-     */
-    fun moveCourse(
-        course: Course,
-        fromWeek: Int,
-        toWeek: Int,
-        day: Int,
-        row: Int,
-        fromDay: Int? = null,
-        fromRow: Int? = null,
-    ) {
-        val current = _state.value
-        val map = current.coursePlacements.toMutableMap()
-        val occs = current.occurrencesOf(course)
-        val sourceCandidates = occs.filter { it.week == fromWeek }
-        val sourceOcc = if (fromDay != null && fromRow != null) {
-            sourceCandidates.firstOrNull { it.day == fromDay && it.row == fromRow }
-                ?: sourceCandidates.firstOrNull()
-        } else {
-            sourceCandidates.firstOrNull { it.originWeek == fromWeek }
-                ?: sourceCandidates.firstOrNull()
-        }
-        val originWeek = sourceOcc?.originWeek ?: fromWeek
-
-        if (toWeek == originWeek && day == course.dayOfWeek && row == course.rowIndex) {
-            map.remove(current.placementKeyOf(course, originWeek))
-        } else {
-            map[current.placementKeyOf(course, originWeek)] = toWeek * 10000 + day * 100 + row
-        }
-        prefs.coursePlacementsJson = serializeCoursePlacements(map)
-        _state.update { it.copy(coursePlacements = map) }
-    }
-
-    /** 兼容入口：把某门课调到「第 week 周的星期 day 的第 row 大节」（同一周内移动）。 */
-    fun setCoursePlacement(course: Course, week: Int, day: Int, row: Int) =
-        moveCourse(course, fromWeek = week, toWeek = week, day = day, row = row)
-
-    /** 恢复某门课在所有教学周的默认位置。 */
-    fun clearCoursePlacement(course: Course) {
-        val updated = _state.value.coursePlacements
-            .filterKeys { !it.endsWith("#${course.key}") }
-        prefs.coursePlacementsJson = serializeCoursePlacements(updated)
-        _state.update { it.copy(coursePlacements = updated) }
-    }
-
-    /** 清空全部手动排布。 */
-    fun clearAllCoursePlacements() {
-        prefs.coursePlacementsJson = null
-        _state.update { it.copy(coursePlacements = emptyMap()) }
-    }
-
-    private fun parseCoursePlacements(json: String?): Map<String, Int> = try {
-        val obj = json?.takeIf { it.isNotBlank() }?.let { JSONObject(it) }
-        val out = linkedMapOf<String, Int>()
-        obj?.keys()?.forEach { key -> out[key] = obj.optInt(key, 0) }
-        out.filterValues { it >= 0 }
-    } catch (t: Throwable) {
-        emptyMap()
-    }
-
-    private fun serializeCoursePlacements(map: Map<String, Int>): String =
-        JSONObject().apply { map.forEach { (key, value) -> put(key, value) } }.toString()
-
     fun consumeMessage() {
-        _state.update { it.copy(message = null) }
+        _state.update { it.copy(message = null, messageAction = null) }
     }
+
+    /** 显示一条提示（界面层的校验反馈等）。 */
+    fun notify(text: String) = pushMessage(text)
 
     private fun pushMessage(text: String) {
-        _state.update { it.copy(message = text, messageSeq = it.messageSeq + 1) }
+        _state.update { it.copy(message = text, messageAction = null, messageSeq = it.messageSeq + 1) }
     }
 
     private fun recomputeWeeks() {
@@ -887,11 +794,11 @@ object TimetableRepository {
             } else {
                 ChronoUnit.WEEKS.between(mondayOf(start), mondayOf(today)).toInt() + 1
             }
-            val maxWeek = current.maxWeek.coerceAtLeast(1)
+            val maxWeek = (current.timetable?.weekCount ?: 18).coerceAtLeast(1)
             val clamped = weekNumber.coerceIn(1, maxWeek)
             current.copy(
                 currentWeek = clamped,
-                selectedWeek = if (current.selectedWeekTouched) current.selectedWeek.coerceIn(1, maxWeek) else clamped,
+                selectedWeek = if (current.selectedWeekTouched) current.selectedWeek.coerceIn(1, maxOf(maxWeek, clamped)) else clamped,
             )
         }
     }

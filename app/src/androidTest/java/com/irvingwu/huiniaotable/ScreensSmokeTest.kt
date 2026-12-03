@@ -4,12 +4,9 @@ import com.irvingwu.huiniaotable.ui.compat.Surface
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.runtime.mutableStateOf
-import com.irvingwu.huiniaotable.ui.CourseDetailSheet
 import androidx.compose.ui.test.performClick
 import com.irvingwu.huiniaotable.data.byPeriod
 import com.irvingwu.huiniaotable.data.AppState
@@ -21,7 +18,11 @@ import com.irvingwu.huiniaotable.data.Phase
 import com.irvingwu.huiniaotable.data.Schedule
 import com.irvingwu.huiniaotable.data.UnscheduledCourse
 import com.irvingwu.huiniaotable.ui.CoursesContent
-import com.irvingwu.huiniaotable.ui.ScheduleContent
+import com.irvingwu.huiniaotable.ui.timetable.ScheduleTab
+import com.irvingwu.huiniaotable.data.Library
+import com.irvingwu.huiniaotable.data.Timetable
+import com.irvingwu.huiniaotable.data.UiPrefs
+import com.irvingwu.huiniaotable.data.withCourseIds
 import com.irvingwu.huiniaotable.ui.SettingsContent
 import com.irvingwu.huiniaotable.ui.theme.HuiniaoTimetableTheme
 import org.junit.Rule
@@ -78,34 +79,24 @@ class ScreensSmokeTest {
         holidays: HolidayYear? = null,
         currentWeek: Int = 5,
         makeupOverrides: Map<LocalDate, Int> = emptyMap(),
+        withSchedule: Boolean = true,
     ) = AppState(
         phase = Phase.Ready,
-        schedule = schedule,
-        term = "2026-2027-1",
+        library = Timetable("t", "2026 秋", if (withSchedule) schedule.withCourseIds() else Schedule(), termStart).let { Library(listOf(it), it.id) },
+        ui = UiPrefs(dynamicColor = false),
         currentWeek = currentWeek,
         selectedWeek = currentWeek,
-        termStart = termStart,
         campus = Campus.Default,
-        fetchedAt = schedule.fetchedAt,
         holidays = holidays,
         makeupOverrides = makeupOverrides,
     )
 
     @Test
     fun 课表页显示节次时间与课程() {
-        val detail = mutableStateOf<Course?>(null)
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
                 Surface {
-                    ScheduleContent(
-                        state = stateWith(),
-                        onRefresh = {},
-                        onSelectWeek = {},
-                        onToday = {},
-                        onSetTermStart = {},
-                        onCourseClick = { detail.value = it },
-                    )
-                    CourseDetailSheet(detail.value, stateWith(), onDismiss = { detail.value = null })
+                    ScheduleTab(state = stateWith(), onImport = {}, onOpenTimetables = {})
                 }
             }
         }
@@ -117,7 +108,7 @@ class ScreensSmokeTest {
         compose.onNodeWithText("第一教学楼 101").assertIsDisplayed()
         compose.onNodeWithText("张老师").assertDoesNotExist()
         compose.onNodeWithText("高等数学(理科上册)").performClick()
-        compose.onNodeWithText("张老师").assertIsDisplayed()
+        compose.onNodeWithTag("course_detail").assertExists()
 
     }
 
@@ -125,11 +116,11 @@ class ScreensSmokeTest {
     fun 空课表显示原应用图标和导入入口() {
         var imports = 0
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
-                ScheduleContent(stateWith().copy(schedule = null), { imports++ }, {}, {}, {}, {})
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
+                ScheduleTab(stateWith(withSchedule = false), onImport = { imports++ }, onOpenTimetables = {})
             }
         }
-        compose.onNodeWithContentDescription("应用图标").assertIsDisplayed()
+        compose.onNodeWithTag("empty_schedule").assertIsDisplayed()
         compose.onNodeWithText("导入课表").performClick()
         compose.runOnIdle { org.junit.Assert.assertEquals(1, imports) }
     }
@@ -137,16 +128,9 @@ class ScreensSmokeTest {
     @Test
     fun 周末没有课时不显示周六周日() {
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
                 Surface {
-                    ScheduleContent(
-                        state = stateWith(),
-                        onRefresh = {},
-                        onSelectWeek = {},
-                        onToday = {},
-                        onSetTermStart = {},
-                        onCourseClick = {},
-                    )
+                    ScheduleTab(state = stateWith(), onImport = {}, onOpenTimetables = {})
                 }
             }
         }
@@ -166,17 +150,9 @@ class ScreensSmokeTest {
             fetchedAt = 0L,
         )
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
                 Surface {
-                    ScheduleContent(
-                        // 补周三的课，而假数据里周三确实有课 -> 周六这一列应该出现
-                        state = stateWith(holidays = holidays, makeupOverrides = mapOf(saturday to 3)),
-                        onRefresh = {},
-                        onSelectWeek = {},
-                        onToday = {},
-                        onSetTermStart = {},
-                        onCourseClick = {},
-                    )
+                    ScheduleTab(state = stateWith(holidays = holidays, makeupOverrides = mapOf(saturday to 3)), onImport = {}, onOpenTimetables = {})
                 }
             }
         }
@@ -194,17 +170,9 @@ class ScreensSmokeTest {
             fetchedAt = 0L,
         )
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
                 Surface {
-                    ScheduleContent(
-                        // 补周四的课，假数据里周四没有课 -> 周六列不该出现
-                        state = stateWith(holidays = holidays, makeupOverrides = mapOf(saturday to 4)),
-                        onRefresh = {},
-                        onSelectWeek = {},
-                        onToday = {},
-                        onSetTermStart = {},
-                        onCourseClick = {},
-                    )
+                    ScheduleTab(state = stateWith(holidays = holidays, makeupOverrides = mapOf(saturday to 4)), onImport = {}, onOpenTimetables = {})
                 }
             }
         }
@@ -215,9 +183,9 @@ class ScreensSmokeTest {
     @Test
     fun 课程页列出课程与无课表课程() {
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
                 Surface {
-                    CoursesContent(state = stateWith(), onRefresh = {}, onCourseClick = {})
+                    CoursesContent(state = stateWith(), onRefresh = {})
                 }
             }
         }
@@ -231,15 +199,17 @@ class ScreensSmokeTest {
     @Test
     fun 设置页显示开学日期校区与调休() {
         compose.setContent {
-            HuiniaoTimetableTheme(dynamicColor = false) {
+            HuiniaoTimetableTheme(UiPrefs(dynamicColor = false)) {
                 Surface {
                     SettingsContent(
                         state = stateWith(),
                         onImport = {},
                         onSyncCalendar = {},
                         onSetTermStart = {},
-                        onHideEvening = {},
-                        onDynamicColor = {},
+                        onOpenAppearance = {},
+                        onOpenTimetables = {},
+                        onExportBackup = {},
+                        onRestoreBackup = {},
                         onClassNotify = {},
                         onOpenDebug = {},
                         onClearTimetable = {},
