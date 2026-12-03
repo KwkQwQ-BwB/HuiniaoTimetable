@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 /** 一个法定假日或调休上班日。 */
 data class HolidayDay(
@@ -65,6 +67,40 @@ data class HolidayYear(
         }
     }
 }
+
+/** 一次放假安排（如 2026 年春节）：连续的放假日，加上为它调休的上班日。 */
+data class HolidayPeriod(val name: String, val offDays: List<HolidayDay>, val makeupDays: List<HolidayDay>) {
+    val start: LocalDate get() = (offDays.firstOrNull() ?: makeupDays.first()).date
+    val end: LocalDate get() = (offDays.lastOrNull() ?: makeupDays.last()).date
+}
+
+/**
+ * 把放假数据按「同名且日期相连」切成一次次放假安排。
+ *
+ * 合并多年数据后，2026 年和 2027 年的「春节」同名，只按名称分组会得到 2026-02-15 ~ 2027-02-13 这种跨年区间；
+ * 这里同名放假日间隔超过 [MAX_HOLIDAY_GAP_DAYS] 天就另起一段。跨年的元旦（12-31 ~ 01-01）日期相连，仍是一段。
+ * 调休上班日归到日期最近的同名放假段。
+ */
+fun holidayPeriods(days: Collection<HolidayDay>): List<HolidayPeriod> {
+    val off = mutableListOf<Pair<String, MutableList<HolidayDay>>>()
+    for (day in days.filter { it.isOffDay }.sortedBy { it.date }) {
+        val period = off.lastOrNull { it.first == day.name }
+            ?.takeIf { ChronoUnit.DAYS.between(it.second.last().date, day.date) <= MAX_HOLIDAY_GAP_DAYS }
+        if (period != null) period.second += day else off += day.name to mutableListOf(day)
+    }
+    val makeup = off.associateWith { mutableListOf<HolidayDay>() }.toMutableMap()
+    val orphans = mutableListOf<HolidayDay>()
+    for (day in days.filterNot { it.isOffDay }.sortedBy { it.date }) {
+        val nearest = off.filter { it.first == day.name }.minByOrNull { period ->
+            period.second.minOf { abs(ChronoUnit.DAYS.between(it.date, day.date)) }
+        }
+        if (nearest != null) makeup.getValue(nearest) += day else orphans += day
+    }
+    return (off.map { HolidayPeriod(it.first, it.second, makeup.getValue(it)) } +
+        orphans.map { HolidayPeriod(it.name, emptyList(), listOf(it)) }).sortedBy { it.start }
+}
+
+private const val MAX_HOLIDAY_GAP_DAYS = 7L
 
 /** 用户手动添加的假期/调休（学校校庆、运动会调休等）。 */
 data class HolidayOverride(val date: LocalDate, val name: String, val isOffDay: Boolean) {

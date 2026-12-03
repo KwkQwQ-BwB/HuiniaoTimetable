@@ -58,17 +58,12 @@ import com.irvingwu.huiniaotable.data.HolidayDay
 import com.irvingwu.huiniaotable.data.MakeupGuesser
 import com.irvingwu.huiniaotable.data.WeekendMode
 import com.irvingwu.huiniaotable.t
+import com.irvingwu.huiniaotable.data.holidayPeriods
 
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-private data class FestivalSchedule(
-    val name: String,
-    val offDays: List<HolidayDay>,
-    val makeupDays: List<HolidayDay>,
-)
 
 private val dateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -104,18 +99,7 @@ fun HolidaysScreen(
     var overrideDate by remember { mutableStateOf<LocalDate?>(null) }
     var showCustomMirrorDialog by remember { mutableStateOf(false) }
 
-    val festivalSchedules = remember(state.holidays) {
-        val days = state.holidays?.days?.values?.sortedBy { it.date }.orEmpty()
-        val map = linkedMapOf<String, MutableList<HolidayDay>>()
-        days.forEach { day ->
-            map.getOrPut(day.name) { mutableListOf() }.add(day)
-        }
-        map.map { (name, list) ->
-            val off = list.filter { it.isOffDay }.sortedBy { it.date }
-            val makeup = list.filterNot { it.isOffDay }.sortedBy { it.date }
-            FestivalSchedule(name, off, makeup)
-        }
-    }
+    val festivalSchedules = remember(state.holidays) { holidayPeriods(state.holidays?.days?.values.orEmpty()) }
 
     // 调休补课安排弹窗选项（像调课弹窗一样快捷选择周几、休息或恢复系统推算）
     activeMakeupDay?.let { day ->
@@ -403,7 +387,7 @@ fun HolidaysScreen(
             // ---- 法定节假日与调休安排（按节日小标题分割） ----
             if (festivalSchedules.isNotEmpty()) {
                     festivalSchedules.forEach { festival ->
-                    item(key = festival.name) {
+                    item(key = "${festival.name}@${festival.start}") {
                         PreferenceGroup {
                             // 节日小标题与标签
                             Row(
@@ -448,8 +432,8 @@ fun HolidaysScreen(
 
                             // 放假日期明细
                             if (festival.offDays.isNotEmpty()) {
-                                val first = festival.offDays.first().date
-                                val last = festival.offDays.last().date
+                                val first = festival.start
+                                val last = festival.end
                                 val dateSpan = if (first == last) {
                                     first.format(dateFormatter)
                                 } else {
