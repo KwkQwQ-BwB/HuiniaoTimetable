@@ -1,6 +1,7 @@
 package com.irvingwu.huiniaotable.data
 
 import android.content.Context
+import org.json.JSONObject
 import java.time.LocalDate
 
 /** 本地偏好与缓存。全部保存在应用私有目录，不对外暴露。 */
@@ -8,27 +9,11 @@ class Prefs(context: Context) {
 
     private val sp = context.applicationContext.getSharedPreferences("huiniao_timetable", Context.MODE_PRIVATE)
 
-    var scheduleJson: String?
-        get() = sp.getString(KEY_SCHEDULE, null)
-        set(value) = sp.edit().putString(KEY_SCHEDULE, value).apply()
-
-    /** 上次自动刷新的日期（本地时区 yyyy-MM-dd），用来判断「今天是否已经刷新过」。 */
-    var lastRefreshDay: String?
-        get() = sp.getString(KEY_LAST_REFRESH_DAY, null)
-        set(value) = sp.edit().putString(KEY_LAST_REFRESH_DAY, value).apply()
-
-    var fetchedAt: Long
-        get() = sp.getLong(KEY_FETCHED_AT, 0L)
-        set(value) = sp.edit().putLong(KEY_FETCHED_AT, value).apply()
-
-    var term: String?
-        get() = sp.getString(KEY_TERM, null)
-        set(value) = sp.edit().putString(KEY_TERM, value).apply()
-
-    /** 开学第一周的周一。当前周次由它和今天自动算出。 */
-    var termStart: LocalDate?
+    /** 2.0 之前的单课表缓存，仅用于迁移到课表库。 */
+    val legacyScheduleJson: String? get() = sp.getString(KEY_SCHEDULE, null)
+    val legacyPlacementsJson: String? get() = sp.getString(KEY_COURSE_PLACEMENTS, null)
+    val legacyTermStart: LocalDate?
         get() = sp.getString(KEY_TERM_START, null)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        set(value) = sp.edit().putString(KEY_TERM_START, value?.toString()).apply()
 
     var jwxtBaseUrl: String
         get() = sp.getString(KEY_JWXT_BASE_URL, DEFAULT_JWXT_BASE_URL) ?: DEFAULT_JWXT_BASE_URL
@@ -57,12 +42,6 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_MAKEUP_OVERRIDES, null)
         set(value) = sp.edit().putString(KEY_MAKEUP_OVERRIDES, value).apply()
 
-    var weekendMode: WeekendMode
-        get() = sp.getString(KEY_WEEKEND_MODE, null)
-            ?.let { name -> WeekendMode.entries.firstOrNull { it.name == name } }
-            ?: WeekendMode.Auto
-        set(value) = sp.edit().putString(KEY_WEEKEND_MODE, value.name).apply()
-
     var holidayJson: String?
         get() = sp.getString(KEY_HOLIDAY_JSON, null)
         set(value) = sp.edit().putString(KEY_HOLIDAY_JSON, value).apply()
@@ -88,10 +67,6 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_HOLIDAY_CUSTOM_MIRROR, "") ?: ""
         set(value) = sp.edit().putString(KEY_HOLIDAY_CUSTOM_MIRROR, value).apply()
 
-    var dynamicColor: Boolean
-        get() = sp.getBoolean(KEY_DYNAMIC_COLOR, true)
-        set(value) = sp.edit().putBoolean(KEY_DYNAMIC_COLOR, value).apply()
-
     /** 是否开启上课实时通知（课前 15 分钟提醒 + 上课中的实时进度）。 */
     var classNotifyEnabled: Boolean
         get() = sp.getBoolean(KEY_CLASS_NOTIFY, false)
@@ -102,22 +77,20 @@ class Prefs(context: Context) {
         get() = sp.getInt(KEY_LUNCH_BREAK_SLOT, 0)
         set(value) = sp.edit().putInt(KEY_LUNCH_BREAK_SLOT, value).apply()
 
-    /** 是否在课表里隐藏晚自习（第 9-10 节）。 */
-    var hideEvening: Boolean
-        get() = sp.getBoolean(KEY_HIDE_EVENING, false)
-        set(value) = sp.edit().putBoolean(KEY_HIDE_EVENING, value).apply()
+    /** 界面个性化设置；首次读取时沿用旧版的动态取色、周末和隐藏末两节设置。 */
+    var uiPrefs: UiPrefs
+        get() = UiPrefs.fromJson(
+            sp.getString(KEY_UI_PREFS, null)?.let { runCatching { JSONObject(it) }.getOrNull() },
+            UiPrefs(
+                dynamicColor = sp.getBoolean(KEY_DYNAMIC_COLOR, true),
+                weekendMode = WeekendMode.entries.firstOrNull { it.name == sp.getString(KEY_WEEKEND_MODE, null) } ?: WeekendMode.Auto,
+                hideLastTwo = sp.getBoolean(KEY_HIDE_EVENING, false),
+            ),
+        )
+        set(value) = sp.edit().putString(KEY_UI_PREFS, value.toJson().toString()).apply()
 
-    /** 用户手动拖拽调整的课程位置：courseKey -> 打包后的「星期*100+行号」。 */
-    var coursePlacementsJson: String?
-        get() = sp.getString(KEY_COURSE_PLACEMENTS, null)
-        set(value) = sp.edit().putString(KEY_COURSE_PLACEMENTS, value).apply()
-
-    fun savePeriodAxis(schedule: Schedule, placements: String) {
-        sp.edit().putString(KEY_SCHEDULE, schedule.toJson().toString()).putString(KEY_COURSE_PLACEMENTS, placements).apply()
-    }
-
-    /** 清除已导入的课表缓存；历史版本遗留的账号/密码字段也一并清理。 */
-    fun clearSchedule() {
+    /** 迁移到课表库后删除旧缓存；历史版本遗留的账号/密码字段也一并清理。 */
+    fun clearLegacySchedule() {
         sp.edit()
             .remove(KEY_STUDENT_ID)
             .remove(KEY_PASSWORD)
@@ -125,8 +98,9 @@ class Prefs(context: Context) {
             .remove(KEY_LAST_REFRESH_DAY)
             .remove(KEY_FETCHED_AT)
             .remove(KEY_TERM)
+            .remove(KEY_TERM_START)
             .remove(KEY_COURSE_PLACEMENTS)
-            .apply()
+            .commit()
     }
 
     companion object {
@@ -157,5 +131,6 @@ class Prefs(context: Context) {
         const val KEY_LUNCH_BREAK_SLOT = "lunch_break_slot"
         const val KEY_HIDE_EVENING = "hide_evening"
         const val KEY_COURSE_PLACEMENTS = "course_placements"
+        const val KEY_UI_PREFS = "ui_prefs"
     }
 }

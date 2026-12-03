@@ -43,6 +43,20 @@ import top.yukonga.miuix.kmp.icon.extended.Translate
 import top.yukonga.miuix.kmp.icon.extended.Unlock
 import top.yukonga.miuix.kmp.icon.extended.UploadCloud
 import top.yukonga.miuix.kmp.icon.extended.WorldClock
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
+import top.yukonga.miuix.kmp.icon.extended.Remove
+import top.yukonga.miuix.kmp.icon.extended.Create
+import top.yukonga.miuix.kmp.icon.extended.MoveFile
+import top.yukonga.miuix.kmp.icon.extended.Tune
+import top.yukonga.miuix.kmp.icon.extended.Weeks
+import top.yukonga.miuix.kmp.icon.extended.SelectAll
+import top.yukonga.miuix.kmp.icon.extended.Rename
+import top.yukonga.miuix.kmp.icon.extended.Import
+import top.yukonga.miuix.kmp.icon.extended.Backup
+import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.icon.extended.Redo
+import top.yukonga.miuix.kmp.icon.extended.Undo
 
 /** 全应用图标统一走 HyperOS 风格的 Miuix 图标库。 */
 object AppIcons {
@@ -107,4 +121,19 @@ object AppIcons {
     val EventNote = MiuixIcons.Regular.Notes
     val ArrowBack = MiuixIcons.Regular.Back
     val KeyboardArrowRight = MiuixIcons.Regular.ChevronForward
+    val Undo = MiuixIcons.Regular.Undo
+    val Redo = MiuixIcons.Regular.Redo
+    val More = MiuixIcons.Regular.More
+    val Search = MiuixIcons.Regular.Search
+    val Backup = MiuixIcons.Regular.Backup
+    val Restore = MiuixIcons.Regular.Import
+    val Rename = MiuixIcons.Regular.Rename
+    val SelectAll = MiuixIcons.Regular.SelectAll
+    val Week = MiuixIcons.Regular.Weeks
+    val Tune = MiuixIcons.Regular.Tune
+    val Move = MiuixIcons.Regular.MoveFile
+    val Create = MiuixIcons.Regular.Create
+    val Skip = MiuixIcons.Regular.Remove
+    val Previous = MiuixIcons.Regular.ChevronBackward
+    val Next = MiuixIcons.Regular.ChevronForward
 }

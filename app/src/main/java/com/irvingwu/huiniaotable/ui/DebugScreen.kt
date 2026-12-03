@@ -190,7 +190,7 @@ fun DebugScreen(
                     )
                     OutlinedButton(
                         onClick = {
-                            TimetableRepository.clearAllCoursePlacements()
+                            TimetableRepository.edit(t("撤销全部调课", "Reset all moves"), notify = false) { com.irvingwu.huiniaotable.data.TimetableEdits.resetAll(it) }
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(t("已清除全部手动排布", "All manual positions cleared"))
                             }

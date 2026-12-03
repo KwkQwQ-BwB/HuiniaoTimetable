@@ -134,7 +134,7 @@ private fun buildWidgetViews(
 
     views.removeAllViews(R.id.widget_course_list)
 
-    val schedule = state.schedule
+    val schedule = state.schedule?.takeIf { it.courses.isNotEmpty() }
     val courses = state.classesOnDate(today)
 
     val rows = if (courses.isEmpty()) {
