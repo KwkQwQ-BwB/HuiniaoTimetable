@@ -27,7 +27,7 @@ object TeacherNames {
     )
 
     /** 姓名后面可能跟着的分隔符。 */
-    private const val TRAILING = "/\\、,，-—(（ \u00a0"
+    private const val TRAILING = "/\\、,，-—(（[【 \u00a0"
 
     fun clean(raw: String?): String? {
         val text = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null

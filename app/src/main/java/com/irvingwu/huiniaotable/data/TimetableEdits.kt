@@ -158,11 +158,12 @@ object TimetableEdits {
      * 用新导入的教务数据替换课表：手动添加的课程保留；仍存在的课程（id 相同）的调课记录和自定义颜色保留。
      */
     fun replaceImported(timetable: Timetable, imported: Schedule): Timetable {
-        val fresh = imported.withCourseIds()
+        val fresh = imported.sanitized().withCourseIds()
         val previous = timetable.courses.associateBy { it.id }
         val manual = timetable.courses.filter { it.manual }
-        val importedCourses = fresh.courses.map { course ->
-            previous[course.id]?.let { old -> course.copy(color = old.color, note = old.note) } ?: course
+        val importedCourses = adoptIds(timetable.courses, fresh.courses).map { course ->
+            // 颜色、备注是用户自己加的；教务没给课程属性时保留用户填写的，不清空也不猜
+            previous[course.id]?.let { old -> course.copy(color = old.color, note = old.note, attribute = course.attribute ?: old.attribute) } ?: course
         }
         val usedIds = importedCourses.mapTo(HashSet()) { it.id }
         val merged = importedCourses + manual.filter { it.id !in usedIds }
@@ -173,6 +174,22 @@ object TimetableEdits {
                 lastTeachingWeek = maxOf(fresh.lastTeachingWeek, manual.maxOfOrNull { it.weeks.maxOrNull() ?: 0 } ?: 0)),
             overrides = timetable.overrides.filterKeys { it.courseId in ids },
         )
+    }
+
+    /**
+     * 让重新导入的课程沿用旧 id，调课记录才不会丢：先按稳定 id 对上；对不上的再按「课程名 + 星期 + 节次 + 周次」
+     * 一对一匹配（解析规则修正后教师、教室等字段变了，稳定 id 也会变）。
+     */
+    internal fun adoptIds(current: List<Course>, imported: List<Course>): List<Course> {
+        val currentIds = current.mapTo(HashSet()) { it.id }
+        val importedIds = imported.mapTo(HashSet()) { it.id }
+        fun slot(c: Course) = listOf(c.name, c.dayOfWeek, c.startSlot, c.endSlot, c.weeks.sorted())
+        val orphans = current.filter { !it.manual && it.id !in importedIds }.groupBy(::slot)
+        val newcomers = imported.filter { it.id !in currentIds }.groupBy(::slot)
+        return imported.map { course ->
+            val old = orphans[slot(course)]?.singleOrNull()
+            if (old != null && course.id !in currentIds && newcomers[slot(course)]?.size == 1) course.copy(id = old.id) else course
+        }
     }
 
     fun setPeriodCount(timetable: Timetable, count: Int): EditResult {
@@ -197,7 +214,7 @@ data class ImportDiff(val added: Int, val removed: Int, val kept: Int, val manua
     companion object {
         fun of(current: List<Course>, imported: List<Course>): ImportDiff {
             val old = current.filterNot { it.manual }.mapTo(HashSet()) { it.id }
-            val new = imported.mapTo(HashSet()) { it.id }
+            val new = TimetableEdits.adoptIds(current, imported).mapTo(HashSet()) { it.id }
             return ImportDiff((new - old).size, (old - new).size, (new intersect old).size, current.count { it.manual })
         }
     }

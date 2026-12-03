@@ -105,7 +105,7 @@ fun CoursesContent(
                 SmallTitle(text = weekdayName(day))
                 Card(Modifier.fillMaxWidth()) {
                     courses.forEach { course ->
-                        val summary = listOfNotNull(course.slotText, course.room, course.weekText, timetable.changeSummary(course.id)).joinToString(" · ")
+                        val summary = listOfNotNull(course.slotText, course.room, course.weekText, course.attribute, timetable.changeSummary(course.id)).joinToString(" · ")
                         ArrowPreference(
                             title = course.name, summary = summary,
                             startAction = {
@@ -123,7 +123,7 @@ fun CoursesContent(
             Card(Modifier.fillMaxWidth()) {
                 unscheduled.forEach { course ->
                     BasicComponent(title = course.name,
-                        summary = listOfNotNull(course.teacher, course.classLabel, course.code, course.category, course.attribute).joinToString(" · "))
+                        summary = listOfNotNull(course.teacher, course.classLabel, course.code, course.weeks, course.category, course.attribute).joinToString(" · "))
                 }
             }
         }

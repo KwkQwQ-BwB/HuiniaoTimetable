@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<!--
+  强智「学期理论课表」合成样本（xskb_list.do，周次选「(全部)」）。
+  结构取自多所学校的真实页面变体：同格多门课用 ----- 分隔、老师/教师两种标题、周次与节次分开的 font、
+  两位一组连写的节次 [030405节]、隐藏的课程编号/考核方式/上课人数、周次 font 里夹带的班级名、
+  摘要块把课程名写在 font 里、备注行里的实践课、带「课程属性」的已选课程列表、列顺序不同的无课表课程。
+  课程、教师、教室、班级、编号全部虚构，不含任何真实个人信息或会话数据。
+-->
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>学期理论课表</title></head>
+<body>
+<form action="" name="Form1" id="Form1" method="post" target="_self">
+  <input type="hidden" name="cj0701id" id="cj0701id" value=""/>
+  <input type="hidden" name="demo" id="demo" value="">
+  <select name="xnxq01id" id="xnxq01id">
+    <option value="2026-2027-1" selected="selected">2026-2027-1</option>
+    <option value="2025-2026-2">2025-2026-2</option>
+  </select>
+  <select name="zc" id="zc">
+    <option value="">(全部)</option>
+    <option value="1">第1周</option>
+    <option value="6">第6周</option>
+    <option value="20">第20周</option>
+  </select>
+  <input type="checkbox" name="sfFD" id="sfFD" value="1" checked>
+</form>
+
+<table border="1" width="100%" id="timetable">
+  <tr>
+    <th>&nbsp;</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th><th>星期六</th><th>星期日</th>
+  </tr>
+  <tr>
+    <th>第一大节<br>(01,02小节)<br>08:00-09:40</th>
+    <td valign="top">
+      <input type="hidden" name="jx0415zbdiv_1" value="T1-1-1">
+      <input type="hidden" name="jx0415zbdiv_2" value="T1-1-2">
+      <div id="T1-1-1" style="" class="kbcontent1">操作系统<br/><font title='周次(节次)'>2-9(周)</font><br/>----------------------<br>嵌入式系统<br/><font title='周次(节次)'>10-17(周)</font><br/></div>
+      <div id="T1-1-2" style="display: none;" class="kbcontent">操作系统<br/><font title='老师'>孙老师</font><br/><font title='周次(节次)'>2-9(周)[01-02节]</font><br/><font title='教室'>A-106</font><br/>---------------------<br>嵌入式系统<br/><font title='老师'>钱老师,李老师</font><br/><font title='周次(节次)'>10-17(周)[01-02节]</font><br/><font title='教室'>A-403</font><br/></div>
+    </td>
+    <td valign="top">
+      <div id="T1-2-1" class="kbcontent1">大学化学<br/><font title='周次(节次)'>3-16(周)</font><br/><font title='教室'>C座508</font><br/></div>
+      <div id="T1-2-2" style="display: none;" class="kbcontent">大学化学<br/><font title='老师'>周老师[助理研究员]</font><br/><font title='周次(节次)'>3-16(周)</font><br/><font title='教室'>C座508</font><br/></div>
+    </td>
+    <td valign="top">
+      <div id="T1-3-1" class="kbcontent1">概率论与数理统计<br><font title="周次(节次)">1-5,9,11-16(周)</font><br><font title="教室">L-119</font><br>----------------------<br>概率论与数理统计<br><font title="周次(节次)">8(周)</font><br><font title="教室">L-119</font><br></div>
+      <div id="T1-3-2" style="display: none;" class="kbcontent">概率论与数理统计<br><font title="老师">罗老师</font><br><font title="周次(节次)">1-5,9,11-16(周)[01-02节]</font><br><font title="教室">L-119</font><br>---------------------<br>概率论与数理统计<br><font title="老师">罗老师</font><br><font title="周次(节次)">8(周)[01-02节]</font><br><font title="教室">L-119</font><br></div>
+    </td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+  </tr>
+  <tr>
+    <th>第二大节<br>(03,04小节)<br>10:00-11:40</th>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">
+      <div id="T2-4-1" class="kbcontent1">计算思维<br><font title="周次(节次)">9-11(周)</font><br><font title="教室">计算中心379室</font><br></div>
+      <div id="T2-4-2" style="display: none;" class="kbcontent">计算思维<br><font title="老师">郭老师</font><br><font title="周次">9-11(周)</font><br><font title="节次">[030405节]</font><br><font title="教室">计算中心379室</font><br></div>
+    </td>
+    <td valign="top">
+      <div id="T2-5-1" class="kbcontent1"><font title='1-15(单周)(50304)'>算法设计与分析</font><br/></div>
+      <div id="T2-5-2" style="display: none;" class="kbcontent"><p title='课程编号' name='kch' style='display:none;'>&nbsp;CS0001</p><p title='课序号' name='kxh' style='display:none;'>&nbsp;</p>&nbsp;<font title='显示方式' name='xsfs' style='display:none;'>●</font>算法设计与分析<br/><font name='ktrsnew2' style='' title='教师'>屈老师</font><br/><font title='周次(节次)'>22软工[5-6]班<font title='教师备注' name='ktrsnew' style='display:none;'>&nbsp;（）</font><br/><font title='上课人数' name='ktrs' style='display:none;'>&nbsp;（85）</font><br/>1-15(单周)[03-04节]</font><br/><font title='教学楼' name='jxlmc' style='display:none;'>【厚德楼】</font><font title='教室'>厚德楼B201</font><br/><font name='khfs' style='display:none;'>考查<br/>总学时：36<br/></font></div>
+    </td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+  </tr>
+  <tr>
+    <th>第三大节<br>(05,06小节)<br>14:00-15:40</th>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">&nbsp;</td>
+    <td valign="top">
+      <div id="T3-6-1" class="kbcontent1">大学体育<br> <font title="周次(节次)">1-16(周)</font><br> <font title="教室">体育馆1</font><br> </div>
+      <div id="T3-6-2" style="display: none;" class="kbcontent">大学体育<br> <font title="教师">林老师讲师（高校）</font><br> <font title="周次(节次)">1-16(周)[05-06节]</font><br> <font title="教学楼" name="jxlmc" style="display:none;">【体育馆】</font> <font title="教室">体育馆1</font><br> <font name="tzdbh" style="display:none;" title="通知单编号">通知单编号：0000000001</font><br> </div>
+    </td>
+    <td valign="top">&nbsp;</td>
+  </tr>
+  <tr>
+    <th>备注:</th>
+    <td colspan="7">军事理论 吴老师 1-2周;认识实习 郑老师,王老师 17-18周;</td>
+  </tr>
+</table>
+
+<table id="dataList" class="Nsb_r_list Nsb_table">
+  <tr>
+    <th>序号</th><th>课程号</th><th>课序号</th><th>课程名称</th><th>教师</th><th>时间</th><th>学分</th><th>地点</th><th>课程属性</th><th>选课阶段</th>
+  </tr>
+  <tr><td>1</td><td>00000001</td><td>1</td><td>操作系统</td><td>孙老师</td><td>星期一(01-02小节)</td><td>3</td><td>A-106</td><td>必修</td><td>预置</td></tr>
+  <tr><td>2</td><td>00000002</td><td>1</td><td>嵌入式系统</td><td>钱老师,李老师</td><td>星期一(01-02小节)</td><td>2</td><td>A-403</td><td>限选</td><td>一选</td></tr>
+  <tr><td>3</td><td>00000003</td><td>2</td><td>概率论与数理统计</td><td>罗老师</td><td>星期三(01-02小节)</td><td>3</td><td>L-119</td><td>必修</td><td>预置</td></tr>
+  <tr><td>4</td><td>00000004</td><td>1</td><td>计算思维</td><td>郭老师</td><td>星期四(03-05小节)</td><td>2</td><td>计算中心379室</td><td>任选</td><td>补退选</td></tr>
+  <tr><td>5</td><td>00000005</td><td>1</td><td>算法设计与分析</td><td>屈老师</td><td>星期五(03-04小节)</td><td>3</td><td>厚德楼B201</td><td>选修</td><td>一选</td></tr>
+  <tr><td>6</td><td>00000006</td><td>9</td><td>大学体育</td><td>林老师</td><td>星期六(05-06小节)</td><td>1</td><td>体育馆1</td><td>必修</td><td>预置</td></tr>
+</table>
+
+<table id="dataTables">
+  <tr><th colspan="8"><b>无课表课程</b></th></tr>
+  <tr><th>序号</th><th>课程编号</th><th>课程名称</th><th>上课班级</th><th>授课教师</th><th>学分</th><th>课程属性</th><th>课程性质</th></tr>
+  <tr><th>1</th><td>CX001</td><td>创新创业实践</td><td>(全校1班)</td><td>何老师副教授</td><td>1</td><td>任选</td><td>通识教育</td></tr>
+</table>
+</body>
+</html>

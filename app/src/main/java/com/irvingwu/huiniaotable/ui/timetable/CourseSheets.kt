@@ -119,6 +119,7 @@ internal fun OccurrenceDetailSheet(
             course.room?.let { BasicComponent(startAction = { PreferenceIcon(AppIcons.LocationOn) }, title = t("教室", "Room"), summary = it) }
             course.teacher?.let { BasicComponent(startAction = { PreferenceIcon(AppIcons.Person) }, title = t("教师", "Instructor"), summary = it) }
             course.classLabel?.let { BasicComponent(startAction = { PreferenceIcon(AppIcons.Groups) }, title = t("教学班", "Class group"), summary = it.cleanClassLabel()) }
+            course.attribute?.let { BasicComponent(startAction = { PreferenceIcon(AppIcons.Class) }, title = t("课程属性", "Course type"), summary = it) }
             course.note?.let { BasicComponent(startAction = { PreferenceIcon(AppIcons.EventNote) }, title = t("备注", "Note"), summary = it) }
             BasicComponent(startAction = { PreferenceIcon(AppIcons.Schedule) }, title = t("作息方案", "Period schedule"), summary = state.schemeFor(course).fullLabel)
 
@@ -233,6 +234,7 @@ internal fun CourseEditorSheet(
     var room by rememberSaveable(request) { mutableStateOf(original.room.orEmpty()) }
     var teacher by rememberSaveable(request) { mutableStateOf(original.teacher.orEmpty()) }
     var note by rememberSaveable(request) { mutableStateOf(original.note.orEmpty()) }
+    var attribute by rememberSaveable(request) { mutableStateOf(original.attribute.orEmpty()) }
     var day by rememberSaveable(request) { mutableIntStateOf(original.dayOfWeek) }
     var start by rememberSaveable(request) { mutableIntStateOf(original.startSlot) }
     var end by rememberSaveable(request) { mutableIntStateOf(original.endSlot) }
@@ -241,7 +243,7 @@ internal fun CourseEditorSheet(
     val periods = maxOf(timetable.periodCount, end)
 
     val draft = original.copy(name = name.trim(), room = room.trim().ifBlank { null }, teacher = teacher.trim().ifBlank { null },
-        note = note.trim().ifBlank { null }, dayOfWeek = day, startSlot = start, endSlot = end, rowIndex = start - 1,
+        note = note.trim().ifBlank { null }, attribute = attribute.trim().ifBlank { null }, dayOfWeek = day, startSlot = start, endSlot = end, rowIndex = start - 1,
         weeks = weeks.sorted(), color = color, manual = original.manual || isNew)
     val error = when {
         name.isBlank() -> t("请填写课程名", "Enter a class name")
@@ -267,6 +269,7 @@ internal fun CourseEditorSheet(
                 modifier = Modifier.fillMaxWidth().testTag("editor_name"))
             TextField(value = room, onValueChange = { room = it.take(80) }, label = t("教室", "Room"), singleLine = true, modifier = Modifier.fillMaxWidth())
             TextField(value = teacher, onValueChange = { teacher = it.take(80) }, label = t("教师", "Instructor"), singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextField(value = attribute, onValueChange = { attribute = it.take(20) }, label = t("课程属性（如必修、选修）", "Course type (e.g. required)"), singleLine = true, modifier = Modifier.fillMaxWidth())
 
             Label(t("星期", "Day"))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

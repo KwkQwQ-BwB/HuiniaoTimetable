@@ -79,6 +79,8 @@ data class Course(
     val note: String? = null,
     /** 手动添加的课程：重新导入时保留。 */
     val manual: Boolean = false,
+    /** 教务系统给出的课程属性（必修、选修、任选……）；页面上没有就是 null，绝不默认成必修。 */
+    val attribute: String? = null,
 ) {
     val span: Int get() = (endSlot - startSlot + 1).coerceAtLeast(1)
 
@@ -117,6 +119,7 @@ data class Course(
         color?.let { put("color", it) }
         note?.let { put("note", it) }
         if (manual) put("manual", true)
+        attribute?.let { put("attribute", it) }
     }
 
     companion object {
@@ -136,6 +139,7 @@ data class Course(
             color = if (o.has("color") && !o.isNull("color")) o.optInt("color") else null,
             note = o.optNullableString("note"),
             manual = o.optBoolean("manual", false),
+            attribute = o.optNullableString("attribute"),
         )
     }
 }
@@ -148,6 +152,8 @@ data class UnscheduledCourse(
     val teacher: String? = null,
     val category: String? = null,
     val attribute: String? = null,
+    /** 只有周次、没有排到具体节次的课（如强智备注里的实践课）。 */
+    val weeks: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
@@ -156,6 +162,7 @@ data class UnscheduledCourse(
         put("teacher", teacher ?: JSONObject.NULL)
         put("category", category ?: JSONObject.NULL)
         put("attribute", attribute ?: JSONObject.NULL)
+        weeks?.let { put("weeks", it) }
     }
 
     companion object {
@@ -166,6 +173,7 @@ data class UnscheduledCourse(
             teacher = TeacherNames.clean(o.optNullableString("teacher")),
             category = o.optNullableString("category"),
             attribute = o.optNullableString("attribute"),
+            weeks = o.optNullableString("weeks"),
         )
     }
 }

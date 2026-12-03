@@ -212,7 +212,7 @@ internal fun Schedule.sanitized(): Schedule {
         val end = c.endSlot.coerceIn(c.startSlot, Timetable.MAX_PERIODS)
         c.copy(name = name, endSlot = end, rowIndex = c.startSlot - 1,
             weeks = c.weeks.filter { it in 1..Timetable.MAX_WEEKS }.distinct().sorted(),
-            note = c.note?.take(500))
+            note = c.note?.take(500), attribute = c.attribute?.trim()?.take(20)?.ifBlank { null })
     }.take(MAX_COURSES)
     val periods = maxOf(slotRows.size, valid.maxOfOrNull { it.endSlot } ?: 0).coerceIn(1, Timetable.MAX_PERIODS)
     return copy(

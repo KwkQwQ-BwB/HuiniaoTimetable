@@ -136,13 +136,14 @@ class TimetableEditsTest {
         val moved = TimetableEdits.move(manual, OccurrenceKey(mathId, 2), 2, 5, 1, EditScope.ThisWeek).ok()
         val colored = TimetableEdits.recolor(moved, listOf(mathId), 42).ok()
         val skippedLab = TimetableEdits.cancel(colored, listOf(OccurrenceKey(labId, 2))).ok()
-        // 新导入：高数不变，英语换教室（id 改变），实验被删
-        val fresh = Schedule(courses = listOf(math, english.copy(room = "B202")), lastTeachingWeek = 16)
+        // 新导入：高数不变，英语换教室（稳定 id 变了，但课程名和时间没变，仍认作同一门课），实验被删
+        val fresh = Schedule(courses = listOf(math, english.copy(room = "B202", id = "")), lastTeachingWeek = 16)
         val merged = TimetableEdits.replaceImported(skippedLab, fresh)
         assertEquals(listOf("高数", "英语", "自习"), merged.courses.map { it.name })
         assertEquals(42, merged.course(mathId)!!.color)
+        assertEquals("B202", merged.course(englishId)!!.room)
         assertEquals(setOf(OccurrenceKey(mathId, 2)), merged.overrides.keys)
-        assertEquals(ImportDiff(added = 1, removed = 2, kept = 1, manualKept = 1),
+        assertEquals(ImportDiff(added = 0, removed = 1, kept = 2, manualKept = 1),
             ImportDiff.of(skippedLab.courses, fresh.withCourseIds().courses))
     }
 
