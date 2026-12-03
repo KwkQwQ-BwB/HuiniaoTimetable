@@ -23,6 +23,16 @@ enum class Phase { Loading, LoggedOut, Ready }
 /** 提示条上可附带的操作。 */
 enum class MessageAction { Undo }
 
+/** 教务同步状态。[connected]：本机保存着可用的登录会话；[error]：最近一次同步失败的原因。 */
+data class SyncStatus(
+    val connected: Boolean = false,
+    val host: String = "",
+    val autoSync: Boolean = true,
+    val running: Boolean = false,
+    val lastSyncAt: Long = 0L,
+    val error: String? = null,
+)
+
 data class AppState(
     val phase: Phase = Phase.Loading,
     val jwxtBaseUrl: String = Prefs.DEFAULT_JWXT_BASE_URL,
@@ -49,6 +59,7 @@ data class AppState(
     /** 中午时段 / 午休开始节次设置（0 表示自动跟随相差最大的两节）。 */
     val lunchBreakSlotOverride: Int = 0,
     val ui: UiPrefs = UiPrefs(),
+    val sync: SyncStatus = SyncStatus(),
     val history: History<Timetable> = History(),
     val message: String? = null,
     val messageAction: MessageAction? = null,
@@ -236,7 +247,8 @@ enum class ImportMode { UpdateActive, NewTimetable }
 /**
  * 课表仓库：课表库（多张课表）、撤销历史、个性化设置、调休数据都在这里。
  *
- * 课表只通过「网页 / 文件导入」或手动编辑更新，App 不在本地保存任何账号凭据。
+ * 课表通过「网页 / 文件导入」、教务同步或手动编辑更新。App 不保存学号和密码；网页导入后只把该教务站点的
+ * 登录 Cookie 用 Android Keystore 加密保存，用于打开 App 时自动同步。
  * 所有课表编辑都经 [edit] 统一校验、记录撤销历史并持久化，界面只读 [state]。
  */
 object TimetableRepository {
@@ -255,6 +267,13 @@ object TimetableRepository {
     private var prefsOrNull: Prefs? = null
     private var store: TimetableStore? = null
     private var launchHandled = false
+    private val syncing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 内存里的登录会话（落盘的是密文）；Keystore 不可用时只在本次运行内有效。 */
+    @Volatile private var portalSession: PortalSession? = null
+
+    /** 测试可替换成离线实现；默认真的去请求教务系统。 */
+    internal var portalFetcher: (PortalSession) -> PortalSync.Outcome = { PortalSync.fetch(it) }
 
     private val prefs: Prefs
         get() = prefsOrNull ?: error("TimetableRepository.init() 还没有被调用")
@@ -285,6 +304,7 @@ object TimetableRepository {
             classNotify = prefs.classNotifyEnabled,
             lunchBreakSlotOverride = prefs.lunchBreakSlot,
             ui = prefs.uiPrefs,
+            sync = SyncStatus(autoSync = prefs.autoSync, lastSyncAt = prefs.lastSyncAt),
         )
         reloadHolidays()
         recomputeWeeks()
@@ -312,16 +332,141 @@ object TimetableRepository {
         return Library(listOf(timetable), timetable.id)
     }
 
-    /** App 进程启动时调用一次：按需更新调休数据。 */
+    /** App 进程启动时调用一次：按需更新调休数据；开着自动同步且有登录会话时在后台同步课表。 */
     fun onLaunch() {
         if (launchHandled) return
         launchHandled = true
+        scope.launch {
+            // Keystore 解密放在后台，不拖慢启动
+            val saved = prefs.portalSession
+            if (portalSession == null && saved != null) {
+                portalSession = saved
+                _state.update { it.copy(sync = it.sync.copy(connected = true, host = saved.source.host)) }
+            }
+            if (prefs.autoSync && portalSession != null) syncNow(manual = false)
+        }
         scope.launch {
             recomputeWeeks()
             if (needsHolidayRefresh()) {
                 fetchHolidays(silent = true)
             }
         }
+    }
+
+    // ------------------------------------------------------------------ 教务同步
+
+    /**
+     * 用保存的登录会话重新拉取整学期课表。同一时间只跑一次；失败不改本地课表。
+     * [manual] 为 false（启动时自动同步）时，网络失败只记在同步状态里，不弹提示；会话过期总会提示重新登录。
+     */
+    fun syncNow(manual: Boolean = true) {
+        if (!syncing.compareAndSet(false, true)) return
+        _state.update { it.copy(sync = it.sync.copy(running = true)) }
+        scope.launch {
+            try {
+                runSync(manual)
+            } catch (e: Exception) {
+                syncFailed(friendlyError(e), manual)
+            } finally {
+                syncing.set(false)
+                _state.update { it.copy(sync = it.sync.copy(running = false)) }
+            }
+        }
+    }
+
+    private fun runSync(manual: Boolean) {
+        val session = portalSession
+            ?: return syncFailed(tr("还没有保存教务登录，请先从网页导入一次课表", "No saved portal sign-in. Import from the portal once first."), manual)
+        when (val outcome = portalFetcher(session)) {
+            is PortalSync.Outcome.Success -> {
+                // 同步期间用户退出了登录，就不要把会话写回去
+                if (portalSession === session) storeSession(session.copy(cookies = outcome.cookies.ifBlank { session.cookies }))
+                val error = applySynced(session.timetableId, outcome.parsed.schedule, manual)
+                if (error != null) return syncFailed(error, manual)
+                val now = System.currentTimeMillis()
+                prefs.lastSyncAt = now
+                _state.update { it.copy(terms = outcome.parsed.terms, sync = it.sync.copy(lastSyncAt = now, error = null)) }
+            }
+            PortalSync.Outcome.Expired -> {
+                if (portalSession === session) storeSession(null)
+                syncFailed(tr("教务登录已过期，请重新打开教务网页登录并导入", "Portal sign-in expired. Sign in on the portal and import again."), manual = true)
+            }
+            is PortalSync.Outcome.Failed -> syncFailed(outcome.message, manual)
+        }
+    }
+
+    private fun syncFailed(message: String, manual: Boolean) {
+        _state.update { it.copy(sync = it.sync.copy(error = message)) }
+        if (manual) pushMessage(message)
+    }
+
+    /**
+     * 把同步结果合并进绑定的课表。返回错误文案；null 表示成功。
+     * 内容没变时只更新抓取时间，不进撤销历史，重复同步不会产生任何改动。
+     */
+    private fun applySynced(id: String, imported: Schedule, manual: Boolean): String? {
+        var error: String? = null
+        var changed = false
+        _state.update { current ->
+            error = null
+            changed = false
+            val table = current.library.timetables.firstOrNull { it.id == id }
+                ?: return@update current.also { error = tr("同步绑定的课表已被删除，请重新从网页导入", "The synced timetable was deleted. Import from the portal again.") }
+            if (imported.term.isNotBlank() && table.schedule.term.isNotBlank() && imported.term != table.schedule.term) {
+                return@update current.also {
+                    error = tr("教务返回的是 ${imported.termLabel.ifBlank { imported.term }}，与「${table.name}」不是同一学期，未改动",
+                        "The portal returned ${imported.termLabel.ifBlank { imported.term }}, a different term from \"${table.name}\". Nothing was changed.")
+                }
+            }
+            val merged = TimetableEdits.replaceImported(table, imported)
+            if (merged.copy(schedule = merged.schedule.copy(fetchedAt = table.schedule.fetchedAt)) == table) {
+                return@update current.copy(library = current.library.replace(merged))
+                    .withMessage(if (manual) tr("课表已是最新", "Timetable is up to date") else null, null)
+            }
+            changed = true
+            val diff = ImportDiff.of(table.courses, imported.sanitized().withCourseIds().courses)
+            val active = current.library.active?.id == id
+            current.copy(
+                library = current.library.replace(merged.copy(updatedAt = System.currentTimeMillis())),
+                history = if (active) current.history.record(tr("同步课表", "Sync timetable"), table) else current.history,
+                phase = if (active && merged.courses.isNotEmpty()) Phase.Ready else current.phase,
+            ).withMessage(tr("已同步「${table.name}」：新增 ${diff.added} · 移除 ${diff.removed}", "Synced \"${table.name}\": ${diff.added} added · ${diff.removed} removed"),
+                if (active) MessageAction.Undo else null)
+        }
+        if (error == null) persist()
+        if (changed) recomputeWeeks()
+        return error
+    }
+
+    private fun storeSession(session: PortalSession?) {
+        portalSession = session
+        prefs.portalSession = session
+        _state.update { it.copy(sync = it.sync.copy(connected = session != null, host = session?.source?.host.orEmpty())) }
+    }
+
+    /** 网页导入成功后记住登录会话，绑定到刚导入的课表。只接受 HTTPS 站点。 */
+    private fun rememberSession(session: PortalSession?, timetableId: String) {
+        if (session == null || !session.source.isSecure || session.cookies.isBlank()) return
+        storeSession(session.copy(timetableId = timetableId))
+        if (prefs.portalSession == null) {
+            pushMessage(tr("本机无法加密保存登录状态，重启 App 后需要重新登录", "This device cannot store the sign-in securely; you will need to sign in again after restarting."))
+        }
+    }
+
+    /** 打开教务网页时用于恢复登录：只返回同一站点保存的 Cookie。 */
+    fun savedCookiesFor(url: String): String? =
+        portalSession?.takeIf { PortalSource(url).host == it.source.host }?.cookies
+
+    fun setAutoSync(enabled: Boolean) {
+        prefs.autoSync = enabled
+        _state.update { it.copy(sync = it.sync.copy(autoSync = enabled)) }
+    }
+
+    /** 删除本机保存的教务登录会话（WebView 里的 Cookie 由界面层一并清除）。 */
+    fun forgetPortalSession() {
+        storeSession(null)
+        _state.update { it.copy(sync = it.sync.copy(error = null)) }
+        pushMessage(tr("已退出教务登录", "Signed out of the portal"))
     }
 
     // ------------------------------------------------------------------ 课表编辑
@@ -395,13 +540,14 @@ object TimetableRepository {
         recomputeWeeks()
     }
 
-    suspend fun saveImport(parsed: KbParser.Parsed, baseUrl: String, mode: ImportMode = ImportMode.UpdateActive) =
+    /** [session]：网页导入时的登录会话（timetableId 留空），导入成功后绑定到导入的课表，供之后自动同步。 */
+    suspend fun saveImport(parsed: KbParser.Parsed, baseUrl: String, mode: ImportMode = ImportMode.UpdateActive, session: PortalSession? = null) =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             if (baseUrl.isNotBlank()) prefs.jwxtBaseUrl = baseUrl
             val imported = parsed.schedule
             if (mode == ImportMode.NewTimetable || _state.value.timetable == null) {
                 val table = Timetable(id = newId("t"), name = imported.termLabel.ifBlank { tr("新课表", "New timetable") },
-                    schedule = imported.withCourseIds(), updatedAt = System.currentTimeMillis())
+                    schedule = imported.sanitized().withCourseIds(), updatedAt = System.currentTimeMillis())
                 _state.update {
                     it.copy(library = Library(it.library.timetables + table, table.id), history = History(), terms = parsed.terms,
                         jwxtBaseUrl = prefs.jwxtBaseUrl, phase = Phase.Ready, selectedWeekTouched = false)
@@ -409,9 +555,15 @@ object TimetableRepository {
                 persist()
                 recomputeWeeks()
                 pushMessage(tr("已导入为新课表", "Imported as a new timetable"))
+                rememberSession(session, table.id)
             } else {
                 edit(tr("导入课表", "Import timetable")) { EditResult.Ok(TimetableEdits.replaceImported(it, imported)) }
                 _state.update { it.copy(terms = parsed.terms, jwxtBaseUrl = prefs.jwxtBaseUrl, phase = Phase.Ready) }
+                _state.value.timetable?.let { rememberSession(session, it.id) }
+            }
+            if (session != null) {
+                prefs.lastSyncAt = System.currentTimeMillis()
+                _state.update { it.copy(sync = it.sync.copy(lastSyncAt = prefs.lastSyncAt, error = null)) }
             }
         }
 
@@ -454,6 +606,8 @@ object TimetableRepository {
             current.copy(library = library, history = if (current.library.activeId == id) History() else current.history,
                 phase = if (library.active?.courses?.isNotEmpty() == true) Phase.Ready else Phase.LoggedOut)
         }
+        // 同步绑定的课表没了，登录会话也不再保留
+        if (portalSession?.timetableId == id) storeSession(null)
         persist()
         recomputeWeeks()
     }

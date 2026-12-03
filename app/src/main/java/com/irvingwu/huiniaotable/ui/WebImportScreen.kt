@@ -3,6 +3,7 @@ package com.irvingwu.huiniaotable.ui
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -28,6 +29,11 @@ import com.irvingwu.huiniaotable.data.withCourseIds
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.irvingwu.huiniaotable.data.KbParser
+import com.irvingwu.huiniaotable.data.ParseException
+import com.irvingwu.huiniaotable.data.PortalSession
+import com.irvingwu.huiniaotable.data.PortalSource
+import com.irvingwu.huiniaotable.data.PortalSync
+import com.irvingwu.huiniaotable.data.TimetableRepository
 import com.irvingwu.huiniaotable.data.TimetableFile
 import com.irvingwu.huiniaotable.t
 import com.irvingwu.huiniaotable.ui.icons.AppIcons
@@ -35,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.json.JSONTokener
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -43,7 +50,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbParser.Parsed, String, ImportMode) -> Unit) {
+fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbParser.Parsed, String, ImportMode, PortalSession?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var address by rememberSaveable { mutableStateOf(state.jwxtBaseUrl) }
@@ -54,6 +61,7 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<KbParser.Parsed?>(null) }
+    var session by remember { mutableStateOf<PortalSession?>(null) }
     fun read(parse: () -> KbParser.Parsed) {
         busy = true
         error = null
@@ -66,6 +74,7 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) read {
+            session = null
             context.contentResolver.openInputStream(uri)?.use { TimetableFile.parse(it) }
                 ?: error(t("文件无法打开", "Could not open file"))
         }
@@ -131,6 +140,7 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
                             }
                         }
                         browser = this
+                        restoreSavedLogin(target)
                         loadUrl(target)
                     }
                 }, onRelease = { browser = null; it.stopLoading(); it.destroy() })
@@ -138,10 +148,16 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
                     modifier = Modifier.fillMaxWidth().padding(12.dp), onClick = {
                         busy = true
                         browser?.evaluateJavascript(CAPTURE_TABLES) { raw ->
+                            val capture = (JSONTokener(raw).nextValue() as? String)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                            val source = PortalSource.fromJson(capture?.optJSONObject("source"))
+                            val cookies = source?.let { CookieManager.getInstance().getCookie(it.url) }
+                            val login = if (source != null && source.isSecure && !cookies.isNullOrBlank()) PortalSession(source, cookies, "") else null
                             read {
-                                val html = JSONTokener(raw).nextValue() as? String
+                                val html = capture?.optString("html")
                                 require(!html.isNullOrEmpty()) { t("未找到可读取的课表，请打开学期课表或导入导出文件。", "Open the semester timetable or import an exported file.") }
-                                KbParser.parse(html)
+                                val (parsed, latest) = wholeTerm(KbParser.parse(html), login)
+                                session = latest
+                                parsed
                             }
                         }
                     })
@@ -155,7 +171,7 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
         fun save(mode: ImportMode) {
             busy = true
             scope.launch {
-                try { onSave(parsed, site?.let { Uri.parse(it).buildUpon().clearQuery().fragment(null).build().toString() }.orEmpty(), mode); onBack() }
+                try { onSave(parsed, site?.let { Uri.parse(it).buildUpon().clearQuery().fragment(null).build().toString() }.orEmpty(), mode, session); onBack() }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (failure: Exception) { error = failure.localizedMessage; preview = null }
                 finally { busy = false }
@@ -174,7 +190,7 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
                 schedule.courses.forEach { c ->
                     Column {
                         Text(c.name, fontWeight = FontWeight.Medium)
-                        Text(listOfNotNull(c.dayText, c.slotText, c.weekText, c.room).joinToString(" · "),
+                        Text(listOfNotNull(c.dayText, c.slotText, c.weekText, c.teacher, c.room, c.attribute).joinToString(" · "),
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
                     }
                 }
@@ -196,10 +212,42 @@ fun WebImportScreen(state: AppState, onBack: () -> Unit, onSave: suspend (KbPars
     }
 }
 
+/**
+ * 强智「周次」选了某一周时，页面上只有那一周的课。这时用网页的登录 Cookie 重新请求「(全部)」周次的整学期课表；
+ * 做不到（HTTP 页面、没有 Cookie、会话过期）就报错，绝不只导入一周。
+ */
+private fun wholeTerm(parsed: KbParser.Parsed, login: PortalSession?): Pair<KbParser.Parsed, PortalSession?> {
+    val week = parsed.filteredWeek ?: return parsed to login
+    val hint = t("当前页面只显示第 $week 周的课。请在「周次」里选「(全部)」后再读取。", "This page only shows week $week. Choose \"(全部)\" (all weeks) and read again.")
+    return when (val outcome = login?.let { PortalSync.fetch(it) }) {
+        is PortalSync.Outcome.Success -> outcome.parsed to login.copy(cookies = outcome.cookies.ifBlank { login.cookies })
+        PortalSync.Outcome.Expired -> throw ParseException(t("登录已过期，请重新登录后再读取。", "Your sign-in expired. Sign in again and read.") )
+        is PortalSync.Outcome.Failed -> throw ParseException(outcome.message + "\n" + hint)
+        null -> throw ParseException(hint)
+    }
+}
+
+/** WebView 里没有该站点的 Cookie 时，用本机加密保存的登录会话恢复，免去重新登录。 */
+private fun restoreSavedLogin(url: String) {
+    val manager = CookieManager.getInstance()
+    if (!manager.getCookie(url).isNullOrBlank()) return
+    TimetableRepository.savedCookiesFor(url)?.split(';')?.map { it.trim() }?.filter { '=' in it }?.forEach { manager.setCookie(url, it) }
+}
+
 private const val CAPTURE_TABLES = """
 (function() {
   const parts = [];
+  let source = null;
   function collect(doc) {
+    if (!source && doc.querySelector('table#timetable, div.kbcontent, select[name=zc], select[name=xnxq01id]')) {
+      const select = doc.querySelector('select[name=zc], select[name=xnxq01id]');
+      const form = (select && select.form) || doc.getElementById('Form1');
+      if (form) {
+        const fields = {};
+        for (const [key, value] of new FormData(form)) if (typeof value === 'string') fields[key] = value;
+        source = { url: form.action || doc.URL, method: (form.method || 'get').toUpperCase(), fields };
+      } else source = { url: doc.URL, method: 'GET', fields: {} };
+    }
     for (const el of doc.querySelectorAll('table,select')) {
       if (el.parentElement?.closest('table') && el.tagName === 'TABLE') continue;
       if (el.tagName === 'SELECT') {
@@ -213,6 +261,6 @@ private const val CAPTURE_TABLES = """
     }
   }
   collect(document);
-  return parts.join('');
+  return JSON.stringify({ html: parts.join(''), source });
 })()
 """

@@ -280,6 +280,13 @@ private fun MainScreen(state: AppState, snackbarHostState: SnackbarHostState) {
                                         }
                                     },
                                     onOpenClassTimes = { currentSubScreen = SubScreen.ClassTimes },
+                                    onSyncNow = { TimetableRepository.syncNow() },
+                                    onAutoSync = TimetableRepository::setAutoSync,
+                                    onSignOut = {
+                                        // WebView 只用于教务登录，清掉全部 Cookie 才算真正退出
+                                        android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                                        TimetableRepository.forgetPortalSession()
+                                    },
                                     onOpenHolidays = { currentSubScreen = SubScreen.Holidays },
                                 )
                             }

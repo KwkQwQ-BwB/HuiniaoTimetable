@@ -25,6 +25,18 @@ class HttpClient {
 
     fun clearCookies() = cookies.clear()
 
+    /** 预置某个主机的 Cookie（`a=1; b=2` 形式，例如从 WebView 取来的登录会话）。 */
+    fun seedCookies(host: String, header: String) {
+        val bucket = cookies.getOrPut(host.lowercase()) { LinkedHashMap() }
+        header.split(';').forEach { pair ->
+            val name = pair.substringBefore('=', "").trim()
+            if (name.isNotEmpty()) bucket[name] = pair.substringAfter('=').trim()
+        }
+    }
+
+    /** 当前会发给 [host] 的 Cookie 头。 */
+    fun cookiesFor(host: String): String = cookieHeaderFor(host)
+
     fun get(url: String, referer: String? = null): HttpResult =
         request("GET", url, null, referer)
 
@@ -152,8 +164,11 @@ class HttpClient {
                 ?.substringAfter('=')
                 ?.trim()
                 ?.removePrefix(".")
+                ?.lowercase()
                 ?.takeIf { it.isNotEmpty() }
-                ?: requestHost
+                ?: requestHost.lowercase()
+            // 只接受响应主机自己或其上级域的 Cookie，防止别的站点借跳转塞 Cookie 给教务域名
+            if (!domainMatches(requestHost, domain)) continue
             val expired = parts.any {
                 val p = it.trim()
                 p.equals("Max-Age=0", ignoreCase = true) ||

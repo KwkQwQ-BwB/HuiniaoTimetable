@@ -76,6 +76,9 @@ fun SettingsContent(
     onClearTimetable: () -> Unit,
     onOpenClassTimes: () -> Unit = {},
     onOpenHolidays: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onAutoSync: (Boolean) -> Unit = {},
+    onSignOut: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val versionName = remember {
@@ -126,6 +129,26 @@ fun SettingsContent(
                 SettingRow(icon = AppIcons.CalendarMonth, title = t("开学日期", "Term start"), subtitle = state.termStart?.format(dateFormatter) ?: t("未设置", "Not set"), onClick = { showStartPicker = true })
                 SettingRow(icon = AppIcons.Schedule, title = t("作息时间", "Period times"), subtitle = state.timeTable.label, onClick = onOpenClassTimes)
                 SettingRow(icon = AppIcons.HolidayVillage, title = t("节假日与调休", "Holidays & makeup days"), subtitle = state.weekendMode.label, onClick = onOpenHolidays)
+            }
+        }
+        item {
+            val sync = state.sync
+            SmallTitle(text = t("教务同步", "Portal sync"))
+            SettingsCard {
+                SwitchPreference(checked = sync.autoSync, onCheckedChange = onAutoSync,
+                    startAction = { PreferenceIcon(AppIcons.Sync) },
+                    title = t("打开 App 时自动同步", "Sync when the app opens"),
+                    summary = t("用保存的教务登录在后台更新课表，失败不会改动本地课表", "Updates the timetable in the background with the saved sign-in; failures never change local data"))
+                SettingRow(icon = AppIcons.Refresh, title = t("立即同步", "Sync now"),
+                    subtitle = when {
+                        sync.running -> t("正在同步…", "Syncing…")
+                        sync.error != null -> sync.error
+                        !sync.connected -> t("从教务网页导入一次课表后即可同步", "Import from the school portal once to enable sync")
+                        else -> t("上次同步：${formatTime(sync.lastSyncAt)}", "Last sync: ${formatTime(sync.lastSyncAt)}")
+                    },
+                    onClick = if (sync.running) null else if (sync.connected) onSyncNow else onImport)
+                if (sync.connected) SettingRow(icon = AppIcons.Login, title = t("退出教务登录", "Sign out of portal"),
+                    subtitle = t("删除本机保存的 ${sync.host} 登录状态", "Remove the saved sign-in for ${sync.host}"), onClick = onSignOut)
             }
         }
         item {
@@ -229,7 +252,7 @@ fun SettingsContent(
                 SettingRow(
                     icon = AppIcons.Shield,
                     title = t("隐私", "Privacy"),
-                    subtitle = t("课表在本机解析，不保存学号或密码。", "Timetables are read locally. The app does not store your student ID or password."),
+                    subtitle = t("课表在本机解析，不保存学号或密码；教务登录 Cookie 仅用系统密钥库加密保存在本机。", "Timetables are read locally. The app never stores your student ID or password; the portal sign-in cookie is kept on this device, encrypted with the system keystore."),
                 )
             }
         }

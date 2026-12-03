@@ -19,6 +19,23 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_JWXT_BASE_URL, DEFAULT_JWXT_BASE_URL) ?: DEFAULT_JWXT_BASE_URL
         set(value) = sp.edit().putString(KEY_JWXT_BASE_URL, value.trim()).apply()
 
+    /** 教务登录会话：Android Keystore 加密后的密文；Keystore 不可用时不保存（读出为 null）。 */
+    var portalSession: PortalSession?
+        get() = PortalSession.fromJson(SecureStore.decrypt(sp.getString(KEY_PORTAL_SESSION, null)))
+        set(value) {
+            val cipher = value?.let { SecureStore.encrypt(it.toJson()) }
+            sp.edit().apply { if (cipher == null) remove(KEY_PORTAL_SESSION) else putString(KEY_PORTAL_SESSION, cipher) }.apply()
+        }
+
+    /** 打开 App 时用保存的登录会话自动同步课表。 */
+    var autoSync: Boolean
+        get() = sp.getBoolean(KEY_AUTO_SYNC, true)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_SYNC, value).apply()
+
+    var lastSyncAt: Long
+        get() = sp.getLong(KEY_LAST_SYNC_AT, 0L)
+        set(value) = sp.edit().putLong(KEY_LAST_SYNC_AT, value).apply()
+
     var scheduleConfigJson: String?
         get() = sp.getString(KEY_SCHEDULE_CONFIG, null)
         set(value) = sp.edit().putString(KEY_SCHEDULE_CONFIG, value).apply()
@@ -107,6 +124,9 @@ class Prefs(context: Context) {
         const val DEFAULT_JWXT_BASE_URL = ""
         private const val KEY_JWXT_BASE_URL = "jwxt_base_url"
         private const val KEY_SCHEDULE_CONFIG = "schedule_config_json"
+        private const val KEY_PORTAL_SESSION = "portal_session_encrypted"
+        private const val KEY_AUTO_SYNC = "auto_sync"
+        private const val KEY_LAST_SYNC_AT = "last_sync_at"
 
         private const val KEY_STUDENT_ID = "student_id"
         private const val KEY_PASSWORD = "password_encrypted"
